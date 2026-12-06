@@ -17,4 +17,4 @@ cargo bench --features full
 cargo run --release --example demo --features full
 ```
 
-Licence MIT.
+Licence GPL-3.0-or-later.

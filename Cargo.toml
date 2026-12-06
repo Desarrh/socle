@@ -3,7 +3,7 @@ name = "socle"
 version = "0.1.6"
 edition = "2024"
 description = "Socle commun des applis egui de Desarrh : thème, icônes, composants, recherche floue, palette Ctrl+K, images, utilitaires"
-license = "MIT"
+license = "GPL-3.0-or-later"
 publish = false
 
 # Chaque app n'embarque que ce qu'elle active. Rien n'est actif par défaut sauf le thème.
