@@ -140,7 +140,7 @@ fn pool_et_annulation() {
 #[test]
 fn erreurs_lisibles() {
     let e = decode(Path::new("C:/n/existe/pas.png"), &Cancel::new()).unwrap_err();
-    assert!(e.contains("lecture"), "{e}");
+    assert!(e.contains("lecture") || e.contains("read"), "{e}");
     let p = dir().join("faux.png");
     std::fs::write(&p, b"pas une image").unwrap();
     assert!(decode(&p, &Cancel::new()).is_err());

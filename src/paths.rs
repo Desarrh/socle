@@ -24,7 +24,7 @@ pub fn cache_dir(app: &str) -> PathBuf {
 /// même si l'app plante pendant l'écriture). Crée le dossier parent au besoin.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("dossier {} : {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| crate::tr!("dossier {d} : {e}", d = dir.display(), e = e))?;
     }
     // `.tmp` unique (PID + compteur) : deux écritures simultanées (deux threads, deux
     // instances) ne se marchent jamais dessus.
@@ -35,7 +35,7 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
     let tmp = PathBuf::from(tmp);
     {
         use std::io::Write;
-        let ecrire = |e: std::io::Error| format!("écriture de {} : {e}", tmp.display());
+        let ecrire = |e: std::io::Error| crate::tr!("écriture de {f} : {e}", f = tmp.display(), e = e);
         let mut f = std::fs::File::create(&tmp).map_err(ecrire)?;
         f.write_all(bytes).map_err(ecrire)?;
         // données sur le disque avant le renommage : tient aussi face à une coupure de courant
@@ -43,6 +43,6 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
     }
     std::fs::rename(&tmp, path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        format!("remplacement de {} : {e}", path.display())
+        crate::tr!("remplacement de {f} : {e}", f = path.display(), e = e)
     })
 }

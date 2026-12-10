@@ -1,0 +1,108 @@
+# Anglais du socle. Une ligne par texte : « français = English ». Anglais américain, termes de
+# Windows en anglais, raccourcis inchangés. Voir STACK.md § Traduction.
+@nom = English
+
+# --- Palette Ctrl+K et aide F1 ---
+Rechercher une commande… = Search commands…
+Aucune commande ne correspond. = No matching commands.
+↑↓ choisir · Entrée exécuter · Échap fermer · Ctrl+K ouvrir/fermer = ↑↓ select · Enter run · Esc close · Ctrl+K open/close
+Raccourcis clavier = Keyboard shortcuts
+Langue : {nom} = Language: {nom}
+
+# --- Champs de recherche et d'autocomplétion ---
+Effacer (Échap) = Clear (Esc)
+Tab compléter · ↑↓ choisir · Entrée valider = Tab complete · ↑↓ select · Enter confirm
+
+# --- Durées (ui::ago) ---
+{n} s = {n} s
+{n} min = {n} min
+{n} h = {n} h
+{n} j = {n} d
+
+# --- Noms de touches (i18n::keys, aide F1, palette) ---
+Maj = Shift
+Échap = Esc
+Entrée = Enter
+Suppr = Del
+Inser = Ins
+Espace = Space
+Retour arrière = Backspace
+Début = Home
+Fin = End
+PgPréc = PgUp
+PgSuiv = PgDn
+Clic = Click
+Clic droit = Right-click
+Molette = Mouse wheel
+
+# --- Textes communs (i18n::txt) ---
+À propos = About
+Réglages = Settings
+Langue = Language
+Automatique (Windows) = Automatic (Windows)
+Affichage = View
+{app} {v} · socle {s} = {app} {v} · socle {s}
+Mise à jour {v} disponible = Update {v} available
+Installer = Install
+Télécharge la nouvelle version depuis GitHub, remplace l'app et la relance = Downloads the new version from GitHub, replaces the app, and restarts it
+Installation de la mise à jour… = Installing update…
+Recherche de mises à jour… = Checking for updates…
+L'app est à jour = You're up to date
+Mise à jour impossible : {e} = Couldn't update: {e}
+Mise à jour installée : version {v} = Updated to version {v}
+La nouvelle version n'a pas démarré correctement : retour à la version précédente = The new version didn't start properly, so the previous version was restored
+Réglages non enregistrés : {e} = Couldn't save settings: {e}
+Ouvrir le journal = Open log
+Copié dans le presse-papiers = Copied to clipboard
+OK = OK
+Fermer = Close
+
+# --- Plantage (crash::pending_toast) ---
+plantage = crash
+{app} a planté la dernière fois ({msg}). Journal : {path} = {app} crashed last time ({msg}). Log: {path}
+
+# --- Mise à jour (erreurs) ---
+curl introuvable : {e} = curl.exe not found: {e}
+pas de connexion = no internet connection
+aucune release = no release found
+adresse de téléchargement refusée : {url} = download URL rejected: {url}
+téléchargement échoué = download failed
+empreinte SHA-256 différente : téléchargement corrompu ou modifié, mise à jour annulée = SHA-256 checksum mismatch: the download is corrupted or was tampered with, so the update was canceled
+zip invalide : {e} = invalid zip file: {e}
+exe du zip trop gros = the .exe in the zip is too large
+le fichier du zip n'est pas un exe Windows = the file in the zip isn't a Windows executable
+{f} absent du zip = {f} wasn't found in the zip
+impossible de renommer l'exe : {e} = couldn't rename the .exe: {e}
+impossible d'installer : {e} = couldn't install: {e}
+retour arrière impossible : {e} = couldn't restore the previous version: {e}
+
+# --- Réglages et fichiers ---
+écriture des réglages interrompue = saving settings was interrupted
+dossier {d} : {e} = folder {d}: {e}
+écriture de {f} : {e} = couldn't write {f}: {e}
+remplacement de {f} : {e} = couldn't replace {f}: {e}
+
+# --- Images ---
+annulé = canceled
+lecture de {f} : {e} = couldn't read {f}: {e}
+fichier trop gros pour une image ({n} Mo) = file too large for an image ({n} MB)
+{what} : non pris en charge dans ce build (feature « {feature} » du socle) = {what}: not supported in this build (socle feature "{feature}")
+JPEG XL trop grand ({w} × {h}) = JPEG XL image too large ({w} × {h})
+le décodeur a planté sur ce fichier = the decoder crashed on this file
+pas un PSD = not a PSD file
+PSD : dimensions invalides = PSD: invalid dimensions
+PSD 1 bit non pris en charge = 1-bit PSD files aren't supported
+PSD : profondeur {depth} bits inconnue = PSD: unknown bit depth ({depth})
+PSD : mode couleur {m} non pris en charge = PSD: color mode {m} isn't supported
+PSD : {channels} canal(aux) pour un mode qui en demande {needed} = PSD: {channels} channel(s), but the color mode needs {needed}
+PSD trop grand ({w} × {h}) = PSD image too large ({w} × {h})
+PSD tronqué = PSD file is truncated
+PSD : compression ZIP non prise en charge = PSD: ZIP compression isn't supported
+PSD : compression {c} inconnue = PSD: unknown compression ({c})
+image vide = empty image
+image trop grande ({w} × {h}) = image too large ({w} × {h})
+Format HEIC : installez « Extensions d'image HEIF » (et « Extensions vidéo HEVC ») depuis le Microsoft Store. = HEIC format: install "HEIF Image Extensions" (and "HEVC Video Extensions") from the Microsoft Store.
+Format AVIF : installez « Extension vidéo AV1 » depuis le Microsoft Store. = AVIF format: install "AV1 Video Extension" from the Microsoft Store.
+Format JPEG XL : installez « Extension d'image JPEG XL » depuis le Microsoft Store. = JPEG XL format: install "JPEG XL Image Extension" from the Microsoft Store.
+Photo RAW : installez « Extension d'image brute » depuis le Microsoft Store. = RAW photo: install "Raw Image Extension" from the Microsoft Store.
+Windows ne sait pas décoder ce format. = Windows can't decode this format.

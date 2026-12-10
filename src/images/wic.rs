@@ -66,7 +66,7 @@ pub fn decode_scaled(path: &Path, max: u32) -> Result<RgbaImage, String> {
         let (mut w, mut h) = (0u32, 0u32);
         fr.GetSize(&mut w, &mut h).map_err(err)?;
         if w == 0 || h == 0 {
-            return Err("image vide".into());
+            return Err(crate::tr!("image vide").into());
         }
         if w.max(h) <= max {
             return to_rgba(&f, &fr.cast::<IWICBitmapSource>().map_err(err)?);
@@ -127,7 +127,7 @@ pub fn decode_scaled(path: &Path, max: u32) -> Result<RgbaImage, String> {
 /// Refuse les tailles déraisonnables avant d'allouer (en-tête piégé).
 fn too_big(w: u32, h: u32) -> Result<(), String> {
     if w as u64 * h as u64 > super::MAX_PIXELS {
-        Err(format!("image trop grande ({w} × {h})"))
+        Err(crate::tr!("image trop grande ({w} × {h})", w = w, h = h))
     } else {
         Ok(())
     }
@@ -137,10 +137,10 @@ fn too_big(w: u32, h: u32) -> Result<(), String> {
 fn missing_codec(path: &Path) -> String {
     let e = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match e.as_str() {
-        "heic" | "heif" | "hif" => "Format HEIC : installez « Extensions d'image HEIF » (et « Extensions vidéo HEVC ») depuis le Microsoft Store.".into(),
-        "avif" => "Format AVIF : installez « Extension vidéo AV1 » depuis le Microsoft Store.".into(),
-        "jxl" => "Format JPEG XL : installez « Extension d'image JPEG XL » depuis le Microsoft Store.".into(),
-        e if super::RAW_EXTS.contains(&e) => "Photo RAW : installez « Extension d'image brute » depuis le Microsoft Store.".into(),
-        _ => "Windows ne sait pas décoder ce format.".into(),
+        "heic" | "heif" | "hif" => crate::tr!("Format HEIC : installez « Extensions d'image HEIF » (et « Extensions vidéo HEVC ») depuis le Microsoft Store.").into(),
+        "avif" => crate::tr!("Format AVIF : installez « Extension vidéo AV1 » depuis le Microsoft Store.").into(),
+        "jxl" => crate::tr!("Format JPEG XL : installez « Extension d'image JPEG XL » depuis le Microsoft Store.").into(),
+        e if super::RAW_EXTS.contains(&e) => crate::tr!("Photo RAW : installez « Extension d'image brute » depuis le Microsoft Store.").into(),
+        _ => crate::tr!("Windows ne sait pas décoder ce format.").into(),
     }
 }

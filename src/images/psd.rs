@@ -42,7 +42,7 @@ impl<'a> Rd<'a> {
 pub fn decode(bytes: &[u8], max: u32) -> Result<RgbaImage, String> {
     let mut r = Rd { b: bytes, p: 0 };
     if r.take(4)? != b"8BPS" {
-        return Err("pas un PSD".into());
+        return Err(crate::tr!("pas un PSD").into());
     }
     let version = r.u16()?;
     let psb = version == 2;
@@ -53,7 +53,7 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<RgbaImage, String> {
     let depth = r.u16()? as usize;
     let mode = r.u16()?;
     if w == 0 || h == 0 || w > 300_000 || h > 300_000 {
-        return Err("PSD : dimensions invalides".into());
+        return Err(crate::tr!("PSD : dimensions invalides").into());
     }
     // Données de mode couleur (palette pour l'indexé).
     let cm_len = r.u32()? as usize;
@@ -65,8 +65,8 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<RgbaImage, String> {
         8 => 1,
         16 => 2,
         32 => 4,
-        1 => return Err("PSD 1 bit non pris en charge".into()),
-        _ => return Err(format!("PSD : profondeur {depth} bits inconnue")),
+        1 => return Err(crate::tr!("PSD 1 bit non pris en charge").into()),
+        _ => return Err(crate::tr!("PSD : profondeur {depth} bits inconnue", depth = depth)),
     };
     let used = match mode {
         1 | 8 => 1,     // gris, bichromie
@@ -74,7 +74,7 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<RgbaImage, String> {
         3 => 3,         // RVB
         4 => 4,         // CMJN
         9 => 3,         // Lab : affiché tel quel (approximation)
-        m => return Err(format!("PSD : mode couleur {m} non pris en charge")),
+        m => return Err(crate::tr!("PSD : mode couleur {m} non pris en charge", m = m)),
     }
     .min(channels);
     // Pas assez de canaux pour le mode : fichier abîmé ou hostile → erreur, jamais de panique.
@@ -84,7 +84,7 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<RgbaImage, String> {
         _ => 1,
     };
     if channels < needed {
-        return Err(format!("PSD : {channels} canal(aux) pour un mode qui en demande {needed}"));
+        return Err(crate::tr!("PSD : {channels} canal(aux) pour un mode qui en demande {needed}", channels = channels, needed = needed));
     }
     let alpha = channels > used && matches!(mode, 1 | 3); // 1er canal supplémentaire = transparence
     let need = used + alpha as usize;
@@ -94,12 +94,12 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<RgbaImage, String> {
     // Mémoire bornée avant toute allocation : plans (1 octet par canal) + sortie RGBA (4 octets)
     // ≤ 1 Gio, soit ~150 Mpx en RVB et ~128 Mpx en CMJN.
     if (ow as u64) * (oh as u64) * (need as u64 + 4) > 256 * 1024 * 1024 * 4 {
-        return Err(format!("PSD trop grand ({w} × {h})"));
+        return Err(crate::tr!("PSD trop grand ({w} × {h})", w = w, h = h));
     }
     let row_bytes = w * bpc;
     let rest = bytes.len().saturating_sub(r.p) as u64;
     if compression == 0 && (channels.min(need) as u64) * (h as u64) * (row_bytes as u64) > rest {
-        return Err("PSD tronqué".into());
+        return Err(crate::tr!("PSD tronqué").into());
     }
     // planes[c][y * ow + x] : valeurs 8 bits
     let mut planes = vec![vec![0u8; ow * oh]; need];
@@ -132,7 +132,7 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<RgbaImage, String> {
             let n = channels * h;
             let entry = if psb { 4 } else { 2 };
             if (n as u64) * entry > bytes.len().saturating_sub(r.p) as u64 {
-                return Err("PSD tronqué".into());
+                return Err(crate::tr!("PSD tronqué").into());
             }
             let mut lens = Vec::with_capacity(n);
             for _ in 0..n {
@@ -156,8 +156,8 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<RgbaImage, String> {
                 }
             }
         }
-        2 | 3 => return Err("PSD : compression ZIP non prise en charge".into()),
-        c => return Err(format!("PSD : compression {c} inconnue")),
+        2 | 3 => return Err(crate::tr!("PSD : compression ZIP non prise en charge").into()),
+        c => return Err(crate::tr!("PSD : compression {c} inconnue", c = c)),
     }
 
     let mut out = Vec::with_capacity(ow * oh * 4);

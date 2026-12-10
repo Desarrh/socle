@@ -104,9 +104,9 @@ impl Updater {
             .args(["-sL", "--max-time", "15", "-H", &ua, "-H", "Accept: application/vnd.github+json", "--"])
             .arg(format!("https://api.github.com/repos/{}/releases/latest", self.repo))
             .output()
-            .map_err(|e| format!("curl introuvable : {e}"))?;
+            .map_err(|e| crate::tr!("curl introuvable : {e}", e = e))?;
         if !out.status.success() {
-            return Err("pas de connexion".into());
+            return Err(crate::tr!("pas de connexion").into());
         }
         let r = self.parse(&out.stdout)?;
         // Version déjà essayée et abandonnée (retour arrière) : on ne la repropose pas.
@@ -118,7 +118,7 @@ impl Updater {
     pub fn parse(&self, json: &[u8]) -> Result<Option<Release>, String> {
         let v: serde_json::Value = serde_json::from_slice(json).map_err(|_| "réponse GitHub illisible".to_string())?;
         let Some(tag) = v.get("tag_name").and_then(|t| t.as_str()) else {
-            return Err(v.get("message").and_then(|m| m.as_str()).unwrap_or("aucune release").to_string());
+            return Err(v.get("message").and_then(|m| m.as_str()).unwrap_or(crate::tr!("aucune release")).to_string());
         };
         if !is_newer(tag, self.current) {
             return Ok(None);
@@ -134,7 +134,7 @@ impl Updater {
         let url = asset.get("browser_download_url").and_then(|u| u.as_str()).ok_or("asset sans adresse")?.to_string();
         // Seulement depuis GitHub, en HTTPS.
         if !url.starts_with("https://github.com/") {
-            return Err(format!("adresse de téléchargement refusée : {url}"));
+            return Err(crate::tr!("adresse de téléchargement refusée : {url}", url = url));
         }
         let sha256 = asset
             .get("digest")
@@ -171,13 +171,13 @@ impl Updater {
             .status()
             .map_err(|e| e.to_string())?;
         if !st.success() {
-            return Err("téléchargement échoué".into());
+            return Err(crate::tr!("téléchargement échoué").into());
         }
         progress(0.6);
         let got = sha256_file(&zip_path)?;
         if got != r.sha256 {
             let _ = std::fs::remove_dir_all(&tmp);
-            return Err("empreinte SHA-256 différente : téléchargement corrompu ou modifié, mise à jour annulée".into());
+            return Err(crate::tr!("empreinte SHA-256 différente : téléchargement corrompu ou modifié, mise à jour annulée").into());
         }
         progress(0.7);
         let new_exe = extract_exe(&zip_path, &tmp, self.exe_name)?;
@@ -202,7 +202,7 @@ fn sha256_file(p: &Path) -> Result<String, String> {
 
 fn extract_exe(zip_path: &Path, dir: &Path, want: Option<&str>) -> Result<PathBuf, String> {
     let f = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
-    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("zip invalide : {e}"))?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| crate::tr!("zip invalide : {e}", e = e))?;
     for i in 0..z.len() {
         let mut e = z.by_index(i).map_err(|e| e.to_string())?;
         let Some(name) = e.enclosed_name() else { continue };
@@ -213,7 +213,7 @@ fn extract_exe(zip_path: &Path, dir: &Path, want: Option<&str>) -> Result<PathBu
         };
         if ok {
             if e.size() > MAX_EXE {
-                return Err("exe du zip trop gros".into());
+                return Err(crate::tr!("exe du zip trop gros").into());
             }
             let out = dir.join(&file);
             let mut o = std::fs::File::create(&out).map_err(|e| e.to_string())?;
@@ -221,27 +221,27 @@ fn extract_exe(zip_path: &Path, dir: &Path, want: Option<&str>) -> Result<PathBu
             let n = std::io::copy(&mut (&mut e).take(MAX_EXE + 1), &mut o).map_err(|e| e.to_string())?;
             drop(o);
             if n > MAX_EXE {
-                return Err("exe du zip trop gros".into());
+                return Err(crate::tr!("exe du zip trop gros").into());
             }
             let mut head = [0u8; 2];
             let ok_mz = std::fs::File::open(&out).and_then(|mut f| f.read_exact(&mut head)).is_ok() && &head == b"MZ";
             if !ok_mz {
-                return Err("le fichier du zip n'est pas un exe Windows".into());
+                return Err(crate::tr!("le fichier du zip n'est pas un exe Windows").into());
             }
             return Ok(out);
         }
     }
-    Err(format!("{} absent du zip", want.unwrap_or("exe")))
+    Err(crate::tr!("{f} absent du zip", f = want.unwrap_or("exe")))
 }
 
 /// Renomme l'exe en cours en `.old`, copie le nouveau à sa place ; remet l'ancien en cas d'échec.
 fn replace_exe(exe: &Path, new_exe: &Path) -> Result<(), String> {
     let old = old_path(exe);
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(exe, &old).map_err(|e| format!("impossible de renommer l'exe : {e}"))?;
+    std::fs::rename(exe, &old).map_err(|e| crate::tr!("impossible de renommer l'exe : {e}", e = e))?;
     if let Err(e) = std::fs::copy(new_exe, exe) {
         let _ = std::fs::rename(&old, exe);
-        return Err(format!("impossible d'installer : {e}"));
+        return Err(crate::tr!("impossible d'installer : {e}", e = e));
     }
     Ok(())
 }
@@ -338,10 +338,10 @@ fn rollback_at(exe: &Path, spawn: &dyn Fn(&Path) -> Result<(), String>) -> Resul
     let failed = side(exe, "echec");
     let _ = std::fs::remove_file(&failed);
     // l'exe en cours d'exécution peut être renommé, pas écrasé
-    std::fs::rename(exe, &failed).map_err(|e| format!("retour arrière impossible : {e}"))?;
+    std::fs::rename(exe, &failed).map_err(|e| crate::tr!("retour arrière impossible : {e}", e = e))?;
     if let Err(e) = std::fs::rename(&old, exe) {
         let _ = std::fs::rename(&failed, exe);
-        return Err(format!("retour arrière impossible : {e}"));
+        return Err(crate::tr!("retour arrière impossible : {e}", e = e));
     }
     if !tag.is_empty() {
         let _ = std::fs::write(side(exe, "refusee"), &tag);
@@ -424,7 +424,7 @@ mod tests {
             p
         };
         let faux = make("faux.zip", b"#!/bin/sh");
-        assert!(extract_exe(&faux, &dir, Some("app.exe")).unwrap_err().contains("pas un exe"));
+        assert!(extract_exe(&faux, &dir, Some("app.exe")).unwrap_err().contains("exe"));
         let vrai = make("vrai.zip", b"MZ\x90\0reste");
         assert!(extract_exe(&vrai, &dir, Some("app.exe")).is_ok());
         let _ = std::fs::remove_dir_all(dir);

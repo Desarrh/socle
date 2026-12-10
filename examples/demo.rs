@@ -40,23 +40,42 @@ struct Demo {
     skip: usize,
 }
 
+/// Anglais de la démo (une app le met dans `lang/en.txt` et l'inclut avec `include_str!`).
+const EN: &str = "@nom = English
+Basculer le thème clair / sombre = Toggle light / dark theme
+Vue = View
+Afficher les icônes = Show icons
+Afficher les miniatures = Show thumbnails
+Afficher un toast = Show a toast
+Démo = Demo
+Afficher une erreur = Show an error
+Ouvrir une fenêtre modale = Open a modal window
+Aide = Help
+Palette de commandes = Command palette
+Commande désactivée = Disabled command
+";
+
 fn commands() -> Vec<Command> {
-    vec![
-        Command::new("theme", "Basculer le thème clair / sombre").group("Vue").keys("Ctrl+Maj+T").icon(Icon::Moon),
-        Command::new("grille", "Afficher les icônes").group("Vue").icon(Icon::Grid),
-        Command::new("liste", "Afficher les miniatures").group("Vue").icon(Icon::Image),
-        Command::new("toast", "Afficher un toast").group("Démo").icon(Icon::Info),
-        Command::new("erreur", "Afficher une erreur").group("Démo").icon(Icon::Warning),
-        Command::new("modale", "Ouvrir une fenêtre modale").group("Démo").keys("Ctrl+M").icon(Icon::Panel),
-        Command::new("aide", "Raccourcis clavier").group("Aide").keys("F1").icon(Icon::Keyboard),
-        Command::new("palette", "Palette de commandes").group("Aide").keys("Ctrl+K").icon(Icon::Command),
-        Command::new("rien", "Commande désactivée").group("Démo").enabled(false),
-    ]
+    use socle::tr;
+    let mut v = vec![
+        Command::new("theme", tr!("Basculer le thème clair / sombre")).group(tr!("Vue")).keys("Ctrl+Maj+T").icon(Icon::Moon),
+        Command::new("grille", tr!("Afficher les icônes")).group(tr!("Vue")).icon(Icon::Grid),
+        Command::new("liste", tr!("Afficher les miniatures")).group(tr!("Vue")).icon(Icon::Image),
+        Command::new("toast", tr!("Afficher un toast")).group(tr!("Démo")).icon(Icon::Info),
+        Command::new("erreur", tr!("Afficher une erreur")).group(tr!("Démo")).icon(Icon::Warning),
+        Command::new("modale", tr!("Ouvrir une fenêtre modale")).group(tr!("Démo")).keys("Ctrl+M").icon(Icon::Panel),
+        Command::new("aide", tr!("Raccourcis clavier")).group(tr!("Aide")).keys("F1").icon(Icon::Keyboard),
+        Command::new("palette", tr!("Palette de commandes")).group(tr!("Aide")).keys("Ctrl+K").icon(Icon::Command),
+        Command::new("rien", tr!("Commande désactivée")).group(tr!("Démo")).enabled(false),
+    ];
+    v.extend(socle::i18n::commands());
+    v
 }
 
 impl Demo {
     fn new(ctx: &egui::Context, dir: Option<PathBuf>) -> Demo {
         theme::install_fonts(ctx);
+        socle::i18n::init(&[("en", EN)], "fr");
         let pal = theme::palette(theme::system_dark(ctx));
         theme::apply(ctx, &pal);
         let mut ac = Autocomplete::new(History::default());
@@ -181,7 +200,9 @@ impl Demo {
                 "modale" => self.modal = true,
                 "aide" => self.help = true,
                 "palette" => self.palette.open(),
-                _ => {}
+                id => {
+                    socle::i18n::run_command(id);
+                }
             }
         }
     }
@@ -446,6 +467,14 @@ fn capture(out: &std::path::Path, dir: Option<PathBuf>) {
     // autocomplétion : focus sur le champ puis frappe
     ctx.memory_mut(|m| m.request_focus(egui::Id::unique("auto")));
     shot(&mut app, "6-autocompletion", vec![egui::Event::Text("tele".into())]);
+    // anglais : palette et aide F1
+    socle::i18n::set("en");
+    app.palette.open();
+    shot(&mut app, "8-palette-anglais", vec![egui::Event::Text("lang".into())]);
+    app.palette.close();
+    app.help = true;
+    shot(&mut app, "9-aide-f1-anglais", vec![]);
+    socle::i18n::set("fr");
     println!("captures écrites dans {}", out.display());
 }
 

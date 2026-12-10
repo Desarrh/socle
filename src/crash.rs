@@ -45,8 +45,15 @@ pub fn pending(app: &str) -> Option<String> {
     let f = flag(&crate::paths::config_dir(app));
     let msg = std::fs::read_to_string(&f).ok()?;
     let _ = std::fs::remove_file(&f);
-    let first = msg.lines().find(|l| !l.trim().is_empty()).unwrap_or("plantage").to_string();
+    let first = msg.lines().find(|l| !l.trim().is_empty()).unwrap_or(crate::tr!("plantage")).to_string();
     Some(first)
+}
+
+/// Comme `pending`, mais renvoie le message prêt pour un toast rouge, traduit :
+/// « Vigie a planté la dernière fois (…). Journal : C:\…\crash.log ». `name` = nom affiché.
+pub fn pending_toast(app: &str, name: &str) -> Option<String> {
+    let msg = pending(app)?;
+    Some(crate::tr!("{app} a planté la dernière fois ({msg}). Journal : {path}", app = name, msg = msg, path = log_path(app).display()))
 }
 
 /// Chemin du journal (pour un bouton « Ouvrir le journal »).

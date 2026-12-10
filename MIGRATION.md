@@ -10,7 +10,7 @@ Guide court pour la session de chaque app. **Le socle ne modifie aucune app** : 
 
 ```toml
 # Cargo.toml de l'app
-socle = { git = "https://github.com/Desarrh/socle", tag = "v0.1.6", default-features = false, features = ["ui", "settings", "crash", "instance"] }
+socle = { git = "https://github.com/Desarrh/socle", tag = "v0.1.7", default-features = false, features = ["ui", "settings", "crash", "instance"] }
 ```
 
 Pour développer le socle et une app en même temps, sans toucher au `Cargo.toml` ni à la CI, chaque app ajoute un fichier **non versionné** `.cargo/config.toml` (à mettre dans `.gitignore`) :
@@ -28,7 +28,7 @@ Alternatives écartées :
 - **crates.io** : publication publique et versions immuables, c'est lourd pour une crate interne.
 - **Dépôt privé** : la CI des dépôts publics n'y aurait pas accès sans jeton.
 
-Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (MIT), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
+Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
 
 ## Polices (toutes les apps, v0.1.3)
 
@@ -201,6 +201,89 @@ let saver = socle::settings::Saver::debounced(Duration::from_millis(300), Durati
 ```
 
 On écrit 300 ms après le dernier changement, et au plus tard 2 s après le premier changement non écrit. `touch`, `tick`, `flush` et `take_error` ne changent pas.
+
+## 10. Changements de la v0.1.7 : traduction (français + anglais)
+
+Aucun changement cassant : sans `i18n::init`, tout reste en français comme avant. Le module `socle::i18n` est toujours compilé, sans feature ni dépendance.
+
+**Principe** : la clé est le texte français lui-même. L'anglais est dans `lang/en.txt`, compilé dans l'exe par `include_str!` : rien n'est lu à côté de l'exe. Les textes du socle (palette, aide F1, champs, erreurs de mise à jour et d'images, textes communs) sont déjà traduits par le socle.
+
+### Adopter le module en 3 étapes
+
+**1. Écrire la table anglaise** `lang/en.txt` à la racine de l'app, une ligne par texte, `français = English` :
+
+```text
+@nom = English
+Nouveau dossier = New folder
+{n} fichier|{n} fichiers = {n} file|{n} files
+Copier {a} vers {b} = Copy {a} to {b}
+```
+
+Et un test qui garde la table juste :
+
+```rust
+#[test]
+fn anglais_complet() {
+    let en = include_str!("../lang/en.txt");
+    socle::i18n::check(en).unwrap();                     // format, doublons, {arguments}, pluriels
+    let manque = socle::i18n::missing(std::path::Path::new("src"), en);
+    assert!(manque.is_empty(), "textes sans anglais : {manque:#?}");
+}
+```
+
+**2. Démarrer dans la bonne langue et entourer les textes de `tr!`**
+
+```rust
+// Settings : #[serde(default)] pub langue: String,   // "" = langue de Windows
+socle::i18n::init(&[("en", include_str!("../lang/en.txt"))], &settings.langue); // avant la 1re image
+
+use socle::tr;
+ui.label(tr!("Nouveau dossier"));                          // &str, aucune allocation
+toasts.info(tr!("{n} fichier copié|{n} fichiers copiés", n = total)); // String
+toasts.error(tr!(socle::i18n::txt::MAJ_IMPOSSIBLE, e = err));         // texte commun, déjà traduit
+if let Some(m) = socle::crash::pending_toast("Vigie", "Vigie") { toasts.error(m) }
+```
+
+Sans réglage, la langue suit Windows (`GetUserDefaultUILanguage`) : français si elle commence par `fr`, anglais sinon. Les libellés de la palette et de l'aide F1 passent eux aussi par `tr!` (l'app construit sa liste de commandes à chaque image, ou à chaque changement de langue). Les raccourcis s'écrivent toujours en français (`"Ctrl+Maj+N"`) : la palette et F1 affichent `Ctrl+Shift+N` en anglais.
+
+**3. Laisser choisir la langue** : réglages et palette Ctrl+K, sans redémarrer.
+
+```rust
+// réglages : liste « Automatique (Windows) / Français / English »
+ui.label(tr!(socle::i18n::txt::LANGUE));
+if socle::i18n::setting(ui, &mut s.langue) { saver.touch(); }
+
+// palette : « Langue : English » (« Language: Français » en anglais)
+commands.extend(socle::i18n::commands());
+// … puis, avec l'id choisi :
+if let Some(code) = socle::i18n::run_command(&id) { s.langue = code.into(); saver.touch(); }
+```
+
+Le changement est immédiat : la prochaine image est dans la nouvelle langue. Seuls les textes déjà fabriqués (toasts affichés, titre de fenêtre) restent dans l'ancienne ; si le titre de la fenêtre est traduit, le remettre (`window.set_title`) après un changement de langue.
+
+### Règles d'écriture
+
+- Un texte avec des valeurs s'écrit `tr!("Copier {a} vers {b}", a = x, b = y)`, jamais `format!` puis `tr!` : l'ordre des mots change d'une langue à l'autre.
+- Pluriel : formes `singulier|pluriel` et un argument nommé `n`. Le français met 0 et 1 au singulier, l'anglais seulement 1.
+- Pas de `\n` dans un texte traduit (la table est ligne à ligne) : couper en deux textes.
+- Un même texte français qui doit se traduire de deux façons (« Annuler » : *Cancel* ou *Undo*) : reformuler le français (« Annuler », « Annuler l'action »).
+- Un texte absent de la table reste en français : rien ne casse, `missing` le signale dans les tests.
+- Ajouter une langue : un fichier `lang/de.txt` (`@nom = Deutsch`) et une entrée `("de", include_str!(…))` dans `init`. La langue de Windows est reconnue toute seule, la liste des réglages et la palette la proposent. Le pluriel suit la règle anglaise (1 = singulier) pour toute langue autre que le français.
+
+### Checklist qualité de l'anglais
+
+À relire pour chaque app avant la release. L'anglais est écrit à la main, en anglais américain, jamais par traduction automatique.
+
+1. **Termes de Windows en anglais**, tels que Windows les affiche : File Explorer (pas « Explorer » seul), taskbar, notification area (pas « systray »), Start menu, Task Manager, Settings, Recycle Bin, This PC, Downloads, Desktop, folder (pas « directory »), drive, shortcut, Properties, clipboard, « Open with », « Run as administrator », Microsoft Store.
+2. **Aucun gallicisme** :
+   - faux amis : *actuellement* → currently (pas actually), *éventuellement* → possibly (pas eventually), *réaliser* → do / carry out, *contrôler* → check, *proposer* → suggest, *sensible* → sensitive, *librairie* → library, *recherche* → search (pas research), *actualiser* → refresh, *supprimer* → delete (pas suppress), *paramètres* → settings, *répertoire* → folder ;
+   - tournures : « Couldn't open the file » (pas « Impossible to open »), « Update failed » (pas « Error during the update »), « 3 files selected » (pas « 3 selected files ») ;
+   - typographie : pas d'espace avant `:` `?` `!`, guillemets "…" (pas « »), point décimal (1.5 MB), unités anglaises (KB, MB, GB ; s, min, h, d), majuscule seulement en début de phrase (sentence case, comme Windows), « … » pour une commande qui ouvre une fenêtre ;
+   - orthographe américaine : color, canceled, gray, favorite.
+3. **Raccourcis inchangés** : mêmes touches dans les deux langues (Ctrl+K, F1, Ctrl+chiffre en AZERTY…). Seul leur nom affiché change (Maj → Shift, Échap → Esc, Entrée → Enter, Suppr → Del), automatiquement par `i18n::keys`.
+4. Tous les pluriels ont leurs deux formes ; aucun texte français n'apparaît en anglais (`missing` vide, puis un tour de l'app en anglais).
+5. Le texte tient dans son bouton ou sa colonne (capture `--capture` en anglais).
+6. Relecture par quelqu'un qui lit l'anglais couramment avant la release.
 
 ## Ce qui ne change pas
 

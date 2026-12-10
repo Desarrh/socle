@@ -14,6 +14,7 @@
 //! | [`fuzzy`], [`autocomplete`] | `fuzzy` | recherche floue < 5 ms / 100 000 entrées, historique, Tab |
 //! | [`images`] | `images`, `img-*` | décodage étendu, miniature rapide, cache disque, pool annulable |
 //! | [`settings`] | `settings` | `%APPDATA%\<App>\settings.json`, écriture atomique |
+//! | [`i18n`], [`tr!`] | toujours compilé | traduction : clé = texte français, une table `lang/<code>.txt` par langue |
 //! | [`crash`] | `crash` | `crash.log` + signalement au lancement suivant |
 //! | [`instance`] | `instance` | instance unique (mutex + tube nommé) |
 //! | [`update`] | `update` | mise à jour depuis GitHub Releases |
@@ -42,6 +43,8 @@ pub mod ui;
 pub mod images;
 
 pub mod paths;
+
+pub mod i18n;
 
 #[cfg(feature = "settings")]
 pub mod settings;

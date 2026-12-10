@@ -153,7 +153,7 @@ fn ico_plausible(head: &[u8]) -> bool {
 /// Erreur lisible pour l'utilisateur (toast rouge).
 #[allow(dead_code)]
 fn unsupported(what: &str, feature: &str) -> String {
-    format!("{what} : non pris en charge dans ce build (feature « {feature} » du socle)")
+    crate::tr!("{what} : non pris en charge dans ce build (feature « {feature} » du socle)", what = what, feature = feature)
 }
 
 /// Décode l'image complète (à appeler sur un thread). `cancel` est vérifié entre les étapes.
@@ -165,7 +165,7 @@ pub fn decode(path: &Path, cancel: &Cancel) -> Result<RgbaImage, String> {
 pub fn thumbnail(path: &Path, max: u32, cancel: &Cancel) -> Result<RgbaImage, String> {
     let img = load(path, max.max(1), cancel)?;
     if cancel.is_cancelled() {
-        return Err("annulé".into());
+        return Err(crate::tr!("annulé").into());
     }
     Ok(fit(img, max.max(1)))
 }
@@ -189,18 +189,18 @@ pub const MAX_PIXELS: u64 = 1 << 28;
 
 fn load(path: &Path, max: u32, cancel: &Cancel) -> Result<RgbaImage, String> {
     use std::io::Read;
-    let lire = |e: std::io::Error| format!("lecture de {} : {e}", path.display());
+    let lire = |e: std::io::Error| crate::tr!("lecture de {f} : {e}", f = path.display(), e = e);
     let mut f = std::fs::File::open(path).map_err(lire)?;
     let len = f.metadata().map_err(lire)?.len();
     if len > MAX_FILE {
-        return Err(format!("fichier trop gros pour une image ({} Mo)", len >> 20));
+        return Err(crate::tr!("fichier trop gros pour une image ({n} Mo)", n = len >> 20));
     }
     // Détection sur les 512 premiers octets seulement.
     let mut head = Vec::with_capacity(512);
     (&mut f).take(512).read_to_end(&mut head).map_err(lire)?;
     let fmt = detect(&head, path).ok_or_else(|| "format d'image inconnu".to_string())?;
     if cancel.is_cancelled() {
-        return Err("annulé".into());
+        return Err(crate::tr!("annulé").into());
     }
     // WIC lit le fichier lui-même : inutile de le charger.
     let bytes = if fmt == Format::Wic {
@@ -212,7 +212,7 @@ fn load(path: &Path, max: u32, cancel: &Cancel) -> Result<RgbaImage, String> {
         b
     };
     if cancel.is_cancelled() {
-        return Err("annulé".into());
+        return Err(crate::tr!("annulé").into());
     }
     let r = decode_format(fmt, &bytes, path, max, cancel);
     // Repli sur Windows (codecs du Store : HEIF, AV1, RAW…) quand le décodeur Rust échoue.
@@ -244,7 +244,7 @@ fn decode_format(fmt: Format, bytes: &[u8], path: &Path, max: u32, cancel: &Canc
         Format::Psd => psd::decode(bytes, max),
         Format::Raw => raw::preview(bytes, max).ok_or_else(|| "aperçu RAW introuvable".to_string()).and_then(|j| {
             if cancel.is_cancelled() {
-                return Err("annulé".into());
+                return Err(crate::tr!("annulé").into());
             }
             std_decode(j, image::ImageFormat::Jpeg)
         }),
@@ -271,7 +271,7 @@ fn decode_format(fmt: Format, bytes: &[u8], path: &Path, max: u32, cancel: &Canc
                 let d = jxl_oxide::integration::JxlDecoder::new(std::io::Cursor::new(bytes)).map_err(|e| format!("JPEG XL : {e}"))?;
                 let (w, h) = d.dimensions();
                 if w as u64 * h as u64 > MAX_PIXELS {
-                    return Err(format!("JPEG XL trop grand ({w} × {h})"));
+                    return Err(crate::tr!("JPEG XL trop grand ({w} × {h})", w = w, h = h));
                 }
                 let img = image::DynamicImage::from_decoder(d).map_err(|e| format!("JPEG XL : {e}"))?;
                 Ok(to_rgba8(img))
@@ -472,7 +472,7 @@ impl Pool {
                             thumbnail(&job.path, job.max, &cancel)
                         }
                     })
-                    .unwrap_or_else(|_| Err("le décodeur a planté sur ce fichier".into()));
+                    .unwrap_or_else(|_| Err(crate::tr!("le décodeur a planté sur ce fichier").into()));
                     if cancel.is_cancelled() {
                         continue;
                     }

@@ -137,7 +137,7 @@ impl Saver {
         if let Some(h) = self.writing.take() {
             match h.join() {
                 Ok(Err(e)) => self.error = Some(e),
-                Err(_) => self.error = Some("écriture des réglages interrompue".into()),
+                Err(_) => self.error = Some(crate::tr!("écriture des réglages interrompue").into()),
                 Ok(Ok(())) => {}
             }
         }

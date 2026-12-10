@@ -159,7 +159,7 @@ impl Palette {
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut self.query)
                         .id(egui::Id::unique("socle-palette-saisie"))
-                        .hint_text("Rechercher une commande…")
+                        .hint_text(crate::tr!("Rechercher une commande…"))
                         .frame(Frame::NONE)
                         .font(FontId::proportional(17.0))
                         .desired_width(f32::INFINITY),
@@ -176,7 +176,7 @@ impl Palette {
             });
             ui.add_space(6.0);
             if order.is_empty() {
-                ui.label(RichText::new("Aucune commande ne correspond.").color(p.muted));
+                ui.label(RichText::new(crate::tr!("Aucune commande ne correspond.")).color(p.muted));
             }
             let rows = order.len().min(shown);
             egui::ScrollArea::vertical().max_height(40.0 * MAX_ROWS as f32).auto_shrink([false, true]).show(ui, |ui| {
@@ -197,7 +197,7 @@ impl Palette {
                     // raccourci en « touches »
                     let mut right = rect.right() - 10.0;
                     for key in c.keys.split('+').rev().filter(|k| !k.is_empty()) {
-                        let g = ui.painter().layout_no_wrap(key.to_string(), FontId::monospace(11.0), p.muted);
+                        let g = ui.painter().layout_no_wrap(crate::tr!(key).to_string(), FontId::monospace(11.0), p.muted);
                         let kw = g.size().x + 10.0;
                         let kr = Rect::from_min_size(pos2(right - kw, rect.center().y - 10.0), vec2(kw, 20.0));
                         ui.painter().rect(kr, CornerRadius::same(5), p.soft, Stroke::new(1.0, p.border), StrokeKind::Inside);
@@ -223,7 +223,7 @@ impl Palette {
             ui.painter().text(
                 pos2(ui.min_rect().left() + 4.0, ui.cursor().top() + 8.0),
                 Align2::LEFT_CENTER,
-                "↑↓ choisir · Entrée exécuter · Échap fermer · Ctrl+K ouvrir/fermer",
+                crate::tr!("↑↓ choisir · Entrée exécuter · Échap fermer · Ctrl+K ouvrir/fermer"),
                 FontId::proportional(11.5),
                 p.muted,
             );
@@ -261,7 +261,7 @@ pub fn help_window(ctx: &egui::Context, p: &Colors, open: &mut bool, commands: &
         }
     }
     let m = super::modal(ctx, "socle-aide", p, 560.0, 70.0, |ui| {
-        ui.label(RichText::new("Raccourcis clavier").size(crate::theme::taille::TITRE).strong());
+        ui.label(RichText::new(crate::tr!("Raccourcis clavier")).size(crate::theme::taille::TITRE).strong());
         ui.add_space(6.0);
         egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 200.0).show(ui, |ui| {
             for g in &groups {
@@ -270,7 +270,7 @@ pub fn help_window(ctx: &egui::Context, p: &Colors, open: &mut bool, commands: &
                 }
                 egui::Grid::new(("socle-aide", *g)).num_columns(2).spacing(vec2(16.0, 6.0)).show(ui, |ui| {
                     for c in commands.iter().filter(|c| !c.keys.is_empty() && c.group == *g) {
-                        ui.label(RichText::new(&c.keys).monospace().color(p.accent));
+                        ui.label(RichText::new(crate::i18n::keys(&c.keys)).monospace().color(p.accent));
                         ui.label(&c.label);
                         ui.end_row();
                     }

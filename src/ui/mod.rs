@@ -43,10 +43,10 @@ pub fn paint_text_right(ui: &Ui, rect: Rect, right: f32, text: &str, font: FontI
 pub fn ago(secs: f32) -> String {
     let s = secs.max(0.0) as u64;
     match s {
-        0..60 => format!("{s} s"),
-        60..3600 => format!("{} min", s / 60),
-        3600..86_400 => format!("{} h", s / 3600),
-        _ => format!("{} j", s / 86_400),
+        0..60 => crate::tr!("{n} s", n = s),
+        60..3600 => crate::tr!("{n} min", n = s / 60),
+        3600..86_400 => crate::tr!("{n} h", n = s / 3600),
+        _ => crate::tr!("{n} j", n = s / 86_400),
     }
 }
 
@@ -276,7 +276,7 @@ pub fn search_field(ui: &mut Ui, p: &Colors, id: egui::Id, text: &mut String, hi
             ui.painter().rect_filled(cr, CornerRadius::same(6), p.hover_bg);
         }
         icons::paint(ui.painter(), cr.shrink(5.0), Icon::Close, p.muted);
-        if c.on_hover_text("Effacer (Échap)").clicked() {
+        if c.on_hover_text(crate::tr!("Effacer (Échap)")).clicked() {
             text.clear();
             resp.request_focus();
         }
@@ -395,7 +395,7 @@ pub fn autocomplete_field(ui: &mut Ui, p: &Colors, id: egui::Id, state: &mut Aut
                             clicked = Some(i);
                         }
                     }
-                    ui.label(egui::RichText::new("Tab compléter · ↑↓ choisir · Entrée valider").size(11.0).color(p.muted));
+                    ui.label(egui::RichText::new(crate::tr!("Tab compléter · ↑↓ choisir · Entrée valider")).size(11.0).color(p.muted));
                 });
         });
         if let Some(i) = clicked {

@@ -1,6 +1,6 @@
 # Socle — stack technique (document de référence)
 
-Bibliothèque Rust commune aux applis egui de Desarrh : `explorateur`, `lecteur-universel`, `vigie` et `tube`. Version 0.1.6. Dépôt public : https://github.com/Desarrh/socle. Guide d'adoption par app : [MIGRATION.md](MIGRATION.md).
+Bibliothèque Rust commune aux applis egui de Desarrh : `explorateur`, `lecteur-universel`, `vigie` et `tube`. Version 0.1.7. Dépôt public : https://github.com/Desarrh/socle. Guide d'adoption par app : [MIGRATION.md](MIGRATION.md).
 
 **Vocabulaire du document**
 - **Tube** (majuscule) désigne l'app de lecture YouTube. Le canal Windows qui relie deux instances d'une même app est appelé **tube nommé** (*named pipe*).
@@ -17,10 +17,10 @@ Le fichier de thème existait en 4 copies, et les icônes en 2 copies, qui comme
 
 ### Objectifs
 
-- Une seule implémentation de ce qui est commun : thème, icônes, raccourcis, recherche floue et autocomplétion (T4), palette Ctrl+K (T5), toasts et composants, décodage d'images (T6), réglages, `crash.log`, instance unique, mise à jour, mode test.
+- Une seule implémentation de ce qui est commun : thème, icônes, raccourcis, recherche floue et autocomplétion (T4), palette Ctrl+K (T5), toasts et composants, décodage d'images (T6), réglages, `crash.log`, instance unique, mise à jour, mode test, traduction (français et anglais).
 - **Compilé dans chaque exe** : aucune dépendance à l'exécution. Chaque app reste un exe unique qui marche seul, même si les autres sont absentes.
 - **Rapide** : recherche en moins de 5 ms sur 100 000 entrées avec au moins 2 cœurs (mesuré, §6). Aucun sondage. Le travail lourd tourne sur des threads annulables.
-- **Petit** : chaque app n'embarque que ce qu'elle active (features Cargo). Seul `theme` est actif par défaut, et `paths` est toujours compilé.
+- **Petit** : chaque app n'embarque que ce qu'elle active (features Cargo). Seul `theme` est actif par défaut ; `paths` et `i18n` sont toujours compilés.
 - Reprendre le code existant des apps plutôt que réinventer.
 
 ### Non-objectifs
@@ -148,8 +148,9 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | `src/images/wic.rs` | WIC : décodage complet et réduit au décodage |
 | `src/images/tests.rs` | tests des formats, du cache et du pool (fichiers générés dans `%TEMP%`) |
 | `src/paths.rs` | `config_dir`, `cache_dir`, `write_atomic` (toujours compilé) |
+| `src/i18n.rs`, `lang/en.txt` | traduction (toujours compilé) : `tr!`, `init`, `set`, `current`, `languages`, `system`, `keys`, `check`, `missing`, `commands` et `setting` (avec `ui`), `run_command`, textes communs `txt::*` ; table anglaise du socle |
 | `src/settings.rs` | `load`, `save`, `load_from`, `save_to`, `Saver` (`new`, `debounced`, `touch`, `tick`, `flush`, `take_error`) |
-| `src/crash.rs` | `install`, `pending`, `log_path` |
+| `src/crash.rs` | `install`, `pending`, `pending_toast` (message traduit), `log_path` |
 | `src/instance.rs` | `start` → `Start::{Primary, Forwarded, Alone}`, `Instance::listen` |
 | `src/update.rs` | `Updater` (`check`, `parse`, `install`), `Release`, `due`, `is_after_update`, `cleanup_old`, `relaunch`, essai et retour arrière : `startup` → `Startup::{Normal, Trial, RolledBack}`, `confirm_started`, `rollback_on_panic` |
 | `src/testmode.rs` | `enabled`, `hide`, `capture`, `foreground`, `prepare_input`, `force_focus`, `low_priority` |
@@ -161,6 +162,7 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | `examples/demo.rs` | démo complète (boucle winit et rendu CPU des apps, mode `--capture`) |
 | `examples/testmode_check.rs` | vraie fenêtre winit + egui en mode test : compte les images dessinées, capture, vérifie le focus |
 | `examples/polices.rs` | RAM de chaque police facultative |
+| `examples/i18n_cout.rs` | RAM des tables de traduction et durée d'un `tr!` |
 | `examples/taille.rs`, `scripts/taille.sh` | taille ajoutée par feature |
 | `benches/perf.rs` | benchmarks (échoue si l'objectif de 5 ms est dépassé) |
 
@@ -187,8 +189,8 @@ Le socle porte la direction artistique commune aux 4 apps egui (document de dire
 
 ## 5. Conventions
 
-- Commentaires et textes en français. Erreurs : `Result<_, String>` lisible, jamais d'`unwrap` sur les E/S ni le réseau.
-- `unsafe` limité aux appels Win32 et COM : `instance.rs`, `testmode.rs`, `images/wic.rs`.
+- Commentaires et textes en français ; chaque texte visible passe par `tr!` (anglais dans `lang/en.txt`, §6 « Traduction »). Erreurs : `Result<_, String>` lisible, jamais d'`unwrap` sur les E/S ni le réseau.
+- `unsafe` limité aux appels Win32 et COM : `instance.rs`, `testmode.rs`, `images/wic.rs`, `i18n.rs` (langue de Windows).
 - Dossiers : réglages et `crash.log` dans `%APPDATA%\<App>\`, caches dans `%LOCALAPPDATA%\<App>\` (miniatures : `miniatures\*.qoi`).
 - Instance unique : mutex `Local\<App>.Socle.Instance` + tube nommé `\\.\pipe\<App>-<utilisateur>-s<n° de session>-socle-v2`. Message : `SOCLE1\0arg1\0arg2…`.
 - Mise à jour : asset zip d'une release GitHub de l'app (suffixe configurable, par exemple `windows-x64.zip`), contenant l'exe. Drapeau de relance `--apres-maj` (l'ancien `--after-update` est reconnu), et `--retour-maj` après un retour arrière.
@@ -211,7 +213,7 @@ Le socle porte la direction artistique commune aux 4 apps egui (document de dire
 
 ## 6. Fonctionnalités (ce qui marche aujourd'hui)
 
-Testé par `cargo test --release --features full` (43 tests) et `cargo bench --features full`.
+Testé par `cargo test --release --features full` (46 tests) et `cargo bench --features full`.
 
 Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Windows 11. Les durées dépendent de la machine et de sa charge.
 
@@ -219,6 +221,8 @@ Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Window
   Sur 100 000 noms de 24 caractères en moyenne, le pire de 30 essais va de 0,6 à 2,6 ms selon la requête, et l'index se construit en 26 ms. Sur un seul cœur : ~3 ms pour 40 000 entrées.
 - **Autocomplétion** : historique fréquence × récence (200 entrées au plus), candidats fournis par l'app, suggestions recalculées quand les candidats changent. Tab écrit la suggestion choisie, sinon le plus long préfixe commun, sinon la meilleure suggestion. 1 à 2 ms sur 100 000 candidats.
 - **Palette Ctrl+K** : recherche floue sur le libellé puis sur « groupe + libellé », récentes en tête, commandes désactivées grisées, raccourcis affichés, ouverture avec une saisie pré-remplie (`open_with`). L'aide F1 est générée depuis les mêmes commandes.
+- **Traduction** (`socle::i18n`, v0.1.7) : français (langue source) et anglais, écrit à la main. La clé est le texte français : `tr!("Nouveau dossier")` renvoie un `&str` sans allocation, `tr!("{n} fichier|{n} fichiers", n = k)` une `String` avec arguments et pluriel (français : 0 et 1 au singulier ; autres langues : 1). Une table par langue (`lang/en.txt`, lignes `français = English`), compilée dans l'exe par `include_str!` ; celles de l'app complètent et priment sur celle du socle. Langue au démarrage : réglage de l'app, sinon celle de Windows (`GetUserDefaultUILanguage` → `LCIDToLocaleName`) : `fr…` → français, langue connue → elle, sinon anglais. Changement sans redémarrer (`set`, liste `setting` pour les réglages, commandes `commands` / `run_command` pour Ctrl+K). Les raccourcis gardent leurs touches ; leur nom affiché est traduit (`keys` : Maj → Shift). `check` et `missing` vérifient les tables dans les tests. Textes du socle traduits : palette, aide F1, champs, durées, erreurs de mise à jour, de réglages et d'images, message de plantage (`crash::pending_toast`), textes communs `i18n::txt` (À propos, Réglages, Langue, mise à jour…). Captures : `docs/captures/8-palette-anglais.png`, `9-aide-f1-anglais.png`.
+  Coût mesuré (`examples/i18n_cout.rs`, 3 essais identiques) : `tr!` en français **0,9 ns** (une lecture atomique) ; en anglais **44 ns** (table FNV), 27 ns pour un texte absent, 0,26 µs avec argument et pluriel ; 1 000 textes traduits par image = 0,04 ms. RAM : ~33 octets par texte (table de hachage, les textes restent dans l'exe), soit ~65 Ko pour 1 000 textes ; la mémoire privée mesurée varie de ±60 Ko d'un essai à l'autre, sous le bruit. Exe : +14 Ko pour `ui` (exe témoin), plus la table anglaise du socle (5 Ko) si l'app appelle `init`. Aucune dépendance ajoutée.
 - **Images** :
   - formats : PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, TGA (compressé ou non), QOI, HDR, DDS (non compressé en Rust, BC1–3 par `image`, BC4–7 par WIC), PSD/PSB, aperçu RAW, EXR, SVG/SVGZ, JPEG XL, HEIC/AVIF/JXR (WIC) ;
   - format détecté sur les 512 premiers octets, puis par l'extension ;
@@ -298,6 +302,12 @@ Chaque limite est suivie de ce qui la contient aujourd'hui.
   - la distance se compte en octets : une faute sur un caractère non latin compte double ou triple.
 - **Icônes** : `Icon::Help` et `Back5/Fwd5/Back10/Fwd10` contiennent du texte (« ? », « 5 », « 10 ») : leur rendu dépend des polices du thème.
 - **Tests d'interface** : il n'y en a pas ; les composants sont vérifiés par les captures de la démo. → Piste QoL 7.
+- **Traduction** :
+  - le pluriel n'a que deux formes (singulier / pluriel) ; une langue à 3 formes ou plus (polonais, russe…) demandera une règle de plus ;
+  - un texte avec `
+` ne peut pas être dans une table : il faut le couper ;
+  - `missing` ne voit que les littéraux passés directement à `tr!` / `tr` ; un texte passé par une variable ou une constante se vérifie à la main ;
+  - les messages d'erreur sont traduits au moment où ils sont fabriqués : un toast déjà affiché garde sa langue.
 - **Windows uniquement** : `instance`, `testmode`, `img-wic` et `update` (`curl.exe`, `CREATE_NO_WINDOW`). `paths` lit `%APPDATA%` et `%LOCALAPPDATA%`. Le reste est portable.
 
 ## 9. Pistes QoL (non implémentées, à valider)
