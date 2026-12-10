@@ -97,7 +97,10 @@ pub fn set(choice: &str) -> &'static str {
     let Some(langs) = LANGS.get() else { return "fr" };
     let i = langs.iter().position(|l| l.code == choice).unwrap_or_else(|| {
         let sys = system();
-        langs.iter().position(|l| l.code == sys).or_else(|| langs.iter().position(|l| l.code == "en")).unwrap_or(0)
+        sys.iter()
+            .find_map(|s| langs.iter().position(|l| l.code == s))
+            .or_else(|| langs.iter().position(|l| l.code == "en"))
+            .unwrap_or(0)
     });
     CUR.store(i, Ordering::Relaxed);
     langs[i].code
@@ -113,24 +116,34 @@ pub fn languages() -> Vec<(&'static str, &'static str)> {
     LANGS.get().map_or(vec![("fr", "Français")], |l| l.iter().map(|l| (l.code, l.name)).collect())
 }
 
-/// Langue d'affichage de Windows, en minuscules et sans région (`"fr"`, `"en"`, `"de"`…).
-pub fn system() -> String {
+/// Langues de l'utilisateur selon Windows, en minuscules et sans région, par ordre de préférence :
+/// d'abord celle des formats régionaux (un Windows en anglais réglé sur `fr-FR` donne le
+/// français), puis celle de l'interface de Windows.
+pub fn system() -> Vec<String> {
     #[cfg(windows)]
     {
         #[link(name = "kernel32")]
         unsafe extern "system" {
             fn GetUserDefaultUILanguage() -> u16;
+            fn GetUserDefaultLocaleName(name: *mut u16, len: i32) -> i32;
             fn LCIDToLocaleName(locale: u32, name: *mut u16, len: i32, flags: u32) -> i32;
+        }
+        fn lang(buf: &[u16], n: i32) -> String {
+            let name = String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize]);
+            name.split('-').next().unwrap_or("").to_lowercase()
         }
         let mut buf = [0u16; 85];
         // SAFETY : appels Win32 sans état ; `buf` est assez grand (LOCALE_NAME_MAX_LENGTH = 85).
+        let n = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+        let formats = lang(&buf, n);
+        // SAFETY : idem.
         let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage() as u32, buf.as_mut_ptr(), buf.len() as i32, 0) };
-        let name = String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize]);
-        name.split('-').next().unwrap_or("").to_lowercase()
+        let ui = lang(&buf, n);
+        vec![formats, ui]
     }
     #[cfg(not(windows))]
     {
-        std::env::var("LANG").unwrap_or_default().get(..2).unwrap_or("").to_lowercase()
+        vec![std::env::var("LANG").unwrap_or_default().get(..2).unwrap_or("").to_lowercase()]
     }
 }
 
@@ -396,8 +409,9 @@ mod tests {
 
     #[test]
     fn langue_de_windows() {
-        let s = system();
-        assert!(s.len() >= 2 && s.chars().all(|c| c.is_ascii_lowercase()), "{s:?}");
+        for s in system() {
+            assert!(s.len() >= 2 && s.chars().all(|c| c.is_ascii_lowercase()), "{s:?}");
+        }
     }
 
     #[test]

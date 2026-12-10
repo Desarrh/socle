@@ -244,7 +244,7 @@ toasts.error(tr!(socle::i18n::txt::MAJ_IMPOSSIBLE, e = err));         // texte c
 if let Some(m) = socle::crash::pending_toast("Vigie", "Vigie") { toasts.error(m) }
 ```
 
-Sans réglage, la langue suit Windows (`GetUserDefaultUILanguage`) : français si elle commence par `fr`, anglais sinon. Les libellés de la palette et de l'aide F1 passent eux aussi par `tr!` (l'app construit sa liste de commandes à chaque image, ou à chaque changement de langue). Les raccourcis s'écrivent toujours en français (`"Ctrl+Maj+N"`) : la palette et F1 affichent `Ctrl+Shift+N` en anglais.
+Sans réglage, la langue suit Windows : d'abord les formats régionaux (`GetUserDefaultLocaleName`), puis la langue de l'interface (`GetUserDefaultUILanguage`) ; la première connue gagne, sinon anglais. Les libellés de la palette et de l'aide F1 passent eux aussi par `tr!` (l'app construit sa liste de commandes à chaque image, ou à chaque changement de langue). Les raccourcis s'écrivent toujours en français (`"Ctrl+Maj+N"`) : la palette et F1 affichent `Ctrl+Shift+N` en anglais.
 
 **3. Laisser choisir la langue** : réglages et palette Ctrl+K, sans redémarrer.
 
