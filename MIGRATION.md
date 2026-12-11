@@ -364,6 +364,12 @@ renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
 - **Une ligne à ajouter dans la boucle de rendu**, avant `tessellate` : `hab.contour_texte(&ctx, &mut out.shapes);` — quand le verre est invisible ou illisible, chaque texte reçoit un fin contour (8 copies décalées d'un pixel) au lieu d'un voile ; ne coûte rien sinon.
 - `socle::ui::bouton` (`Bouton::principal / secondaire / icone`, `bouton::peindre`) : nouveau style de boutons (relief discret, états soignés, variante verre invisible). **Planche à valider** (C:\Dev\maquettes\socle\boutons.png) : ne pas l'appliquer aux applis avant le retour de l'utilisateur.
 
+## 15. Changements de la v0.2.4 : verre invisible, finitions
+
+- `Palette::popup` : fond toujours opaque des fenêtres posées par-dessus (palette Ctrl+K, modales, listes d'autocomplétion) ; à utiliser pour les fenêtres propres à l'appli (réglages, aide) à la place de `surface`. Les correctifs propres à une appli (fond opaque forcé) peuvent être retirés.
+- Contour du texte (`contour_texte`, boutons) : sa couleur suit celle du texte (sombre sous un texte clair, clair sous un texte sombre), quel que soit le thème.
+- Verre invisible : seuls les boutons perdent leur fond ; les rails des curseurs et les cases restent visibles.
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.

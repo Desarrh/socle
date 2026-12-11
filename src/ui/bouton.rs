@@ -157,7 +157,7 @@ pub fn peindre(ui: &Ui, r: Rect, genre: Genre, e: Etat, invisible: bool, texte: 
     let rayon = ARRONDI.min(r.height() / 2.0);
     let pt = ui.painter();
     let mut contenu = p.text;
-    let ombre_texte = if sombre { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
+    let ombre_de = |c: Color32| if crate::theme::couleur::luminance(c) > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
 
     if invisible {
         // verre invisible : pas de fond, un trait fin ; le survol pose un voile léger
@@ -236,7 +236,7 @@ pub fn peindre(ui: &Ui, r: Rect, genre: Genre, e: Etat, invisible: bool, texte: 
     if let Some(ic) = icone {
         let paint = |c: Pos2, col: Color32| icons::paint(ui.painter(), Rect::from_center_size(c, vec2(16.0, 16.0)), ic, col);
         let c = pos2(x + 8.0, cy);
-        if invisible { detoure(ui, paint, c, c_icone, ombre_texte) } else { paint(c, c_icone) }
+        if invisible { detoure(ui, paint, c, c_icone, ombre_de(c_icone)) } else { paint(c, c_icone) }
         x += iw + ecart;
     }
     if !texte.is_empty() {
@@ -244,6 +244,6 @@ pub fn peindre(ui: &Ui, r: Rect, genre: Genre, e: Etat, invisible: bool, texte: 
             ui.painter().text(pos, Align2::LEFT_CENTER, texte, font.clone(), col);
         };
         let pos = pos2(x, cy);
-        if invisible { detoure(ui, paint, pos, c_texte, ombre_texte) } else { paint(pos, c_texte) }
+        if invisible { detoure(ui, paint, pos, c_texte, ombre_de(c_texte)) } else { paint(pos, c_texte) }
     }
 }

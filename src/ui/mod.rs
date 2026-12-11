@@ -227,7 +227,7 @@ pub fn modal<R>(ctx: &egui::Context, id: &str, p: &Colors, width: f32, top: f32,
         .fixed_pos(pos2(screen.center().x - w / 2.0, screen.top() + top))
         .show(ctx, |ui| {
             Frame::new()
-                .fill(p.surface)
+                .fill(p.popup)
                 .stroke(Stroke::new(1.0, p.border))
                 .corner_radius(CornerRadius::same(crate::theme::arrondi::CARTE))
                 .inner_margin(Margin::same(10))
@@ -376,7 +376,7 @@ pub fn autocomplete_field(ui: &mut Ui, p: &Colors, id: egui::Id, state: &mut Aut
         let mut clicked = None;
         egui::Area::new(id.with("liste")).order(egui::Order::Foreground).fade_in(false).fixed_pos(top_left).show(ui.ctx(), |ui| {
             Frame::new()
-                .fill(p.surface)
+                .fill(p.popup)
                 .stroke(Stroke::new(1.0, p.border))
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::same(4))

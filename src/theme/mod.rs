@@ -108,6 +108,9 @@ pub struct Palette {
     pub live_bg: Color32,
     pub sel_bg: Color32,
     pub hover_bg: Color32,
+    /// Fond des fenêtres posées par-dessus (palette Ctrl+K, modales, listes) : toujours
+    /// opaque, même quand le verre est transparent.
+    pub popup: Color32,
 }
 
 /// `0xRRGGBB` → couleur opaque.
@@ -139,6 +142,7 @@ pub fn palette(dark: bool) -> Palette {
             live_bg: hex(0x2A2420),
             sel_bg: hex(0x23406B),
             hover_bg: hex(0x182A44),
+            popup: hex(0x13223A),
         }
     } else {
         Palette {
@@ -162,6 +166,7 @@ pub fn palette(dark: bool) -> Palette {
             live_bg: hex(0xF1DFC4),
             sel_bg: hex(0xD5DDE6),
             hover_bg: hex(0xEBE1CB),
+            popup: hex(0xF5EDDC),
         }
     }
 }

@@ -247,8 +247,7 @@ impl Habillage {
         if !self.avec_image() || !(self.verre_invisible() || !self.verre_lisible()) {
             return;
         }
-        let ombre = if self.sombre { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
-        contourer(shapes, ombre, 1.0 / ctx.pixels_per_point());
+        contourer(shapes, 1.0 / ctx.pixels_per_point());
     }
 
     /// Le texte reste lisible sur le verre (faux seulement si l'utilisateur a imposé une
@@ -351,6 +350,7 @@ impl Habillage {
     fn appliquer(&mut self, ctx: &Context) {
         let base = self.palette_base();
         let mut p = base;
+        p.popup = base.surface;
         let image = self.avec_image();
         let accent = match self.apparence.accent {
             ModeAccent::Perso(v) => couleur::accent_lisible(super::hex(v), base.surface),
@@ -383,9 +383,8 @@ impl Habillage {
             ctx.all_styles_mut(|s| {
                 if invisible {
                     // verre invisible : les boutons perdent leur fond, un trait fin les dessine
-                    for w in [&mut s.visuals.widgets.inactive, &mut s.visuals.widgets.noninteractive] {
-                        (w.bg_fill, w.weak_bg_fill) = (Color32::TRANSPARENT, Color32::TRANSPARENT);
-                    }
+                    // (bg_fill reste : c'est le rail des curseurs et le fond des cases)
+                    s.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                     s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, trait_);
                 }
                 s.visuals.panel_fill = Color32::TRANSPARENT;
@@ -901,8 +900,9 @@ impl Habillage {
     }
 }
 
-/// Ajoute devant chaque texte huit copies décalées de `d` points, de couleur `ombre`.
-pub fn contourer(shapes: &mut Vec<egui::epaint::ClippedShape>, ombre: Color32, d: f32) {
+/// Ajoute devant chaque texte huit copies décalées de `d` points : sombres sous un texte
+/// clair, claires sous un texte sombre (la couleur du texte décide, pas le thème).
+pub fn contourer(shapes: &mut Vec<egui::epaint::ClippedShape>, d: f32) {
     use egui::epaint::{ClippedShape, Shape};
     fn textes(s: &Shape, out: &mut Vec<egui::epaint::TextShape>) {
         match s {
@@ -917,6 +917,8 @@ pub fn contourer(shapes: &mut Vec<egui::epaint::ClippedShape>, ombre: Color32, d
         t.clear();
         textes(&cs.shape, &mut t);
         for ts in &t {
+            let c = ts.override_text_color.or_else(|| ts.galley.job.sections.first().map(|s| s.format.color)).unwrap_or(ts.fallback_color);
+            let ombre = if couleur::luminance(c) > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
             for o in [egui::vec2(-d, 0.0), egui::vec2(d, 0.0), egui::vec2(0.0, -d), egui::vec2(0.0, d), egui::vec2(-d, -d), egui::vec2(d, -d), egui::vec2(-d, d), egui::vec2(d, d)] {
                 let mut c = ts.clone();
                 c.pos += o;
