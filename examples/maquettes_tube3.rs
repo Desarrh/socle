@@ -1,5 +1,5 @@
-//! Maquettes Tube, 3e vague : deux renouvellements visuels (sombre et clair), avec les boutons
-//! du socle (`socle::ui::bouton`). Voir examples/commun/maquettes.rs.
+//! Maquettes Tube, 3e vague : deux renouvellements visuels (sombre et clair), avec les
+//! boutons au style actuel de Tube (pastilles `chrome::pill`, icônes sans fond). Voir examples/commun/maquettes.rs.
 //! `cargo run --release --example maquettes_tube3 --features "habillage testmode" -- tout C:\\Dev\\maquettes`
 //!
 //! - A « Une » : mise en page éditoriale. Le fond est l'image de la vidéo à la une, nette ; titre
@@ -11,7 +11,7 @@
 #![allow(dead_code, unused_imports)]
 include!("commun/maquettes.rs");
 
-use socle::ui::bouton::{self, Bouton, Etat as EB, Genre};
+use socle::ui::bouton::{Etat as EB, Genre};
 use std::sync::Arc;
 
 fn catalogue() -> Vec<Maquette> {
@@ -40,7 +40,7 @@ fn ombre_txt(e: &Etat) -> Color32 {
 
 /// Pose un texte mis en page ; détouré quand il est posé à même l'image (pas sur du verre).
 fn poser(ui: &Ui, e: &Etat, pos: Pos2, g: Arc<egui::Galley>, c: Color32, sur_image: bool) {
-    if sur_image && e.hab.avec_image() && e.hab.sombre() && c == e.hab.palette().text {
+    if sur_image && e.hab.avec_image() && e.hab.sombre() && (c == e.hab.palette().text || c == e.hab.palette().accent) {
         let o = ombre_txt(e);
         let d = 1.0 / ui.ctx().pixels_per_point();
         for v in [vec2(-d, 0.0), vec2(d, 0.0), vec2(0.0, -d), vec2(0.0, d), vec2(-d, -d), vec2(d, -d), vec2(-d, d), vec2(d, d)] {
@@ -78,23 +78,65 @@ fn capitales(ui: &Ui, e: &Etat, pos: Pos2, al: Align2, s: &str, taille: f32, c: 
     r
 }
 
-fn largeur(ui: &Ui, g: Genre, t: &str, ic: Option<Icon>, h: f32) -> f32 {
-    let b = match g {
-        Genre::Principal => Bouton::principal(t),
-        Genre::Secondaire => Bouton::secondaire(t),
-        Genre::Icone => Bouton::icone(ic.unwrap_or(Icon::Dot)),
-    };
-    let b = match ic {
-        Some(i) if g != Genre::Icone => b.avec_icone(i),
-        _ => b,
-    };
-    b.hauteur(h).largeur(ui)
+/// Police des boutons actuels de Tube (`chrome::pill` : gras 13,5 à 34 points de haut).
+fn police_bouton(h: f32) -> FontId {
+    fb((h * 0.4).max(13.5))
 }
 
-/// Bouton du socle à la position donnée ; renvoie son rectangle.
+fn largeur(ui: &Ui, g: Genre, t: &str, ic: Option<Icon>, h: f32) -> f32 {
+    if g == Genre::Icone {
+        return h;
+    }
+    let tw = if t.is_empty() { 0.0 } else { galley(ui, t, police_bouton(h), Color32::WHITE).size().x };
+    let iw = if ic.is_some() { h * 0.47 + if t.is_empty() { 0.0 } else { 6.0 } } else { 0.0 };
+    (tw + iw + 2.0 * (h * 0.44).round()).ceil()
+}
+
+/// Bouton au style ACTUEL de Tube : pastille (`chrome::pill`, fond `soft`, ou fond `text` quand
+/// il est fort), ou icône seule sans fond (rond `soft` au survol, comme la barre d'outils).
+fn bouton_tube(ui: &Ui, r: Rect, g: Genre, st: EB, t: &str, ic: Option<Icon>, p: &Palette) {
+    let pt = ui.painter();
+    let h = r.height();
+    let fg = match g {
+        Genre::Icone => {
+            if st.survol || st.actif || st.presse {
+                pt.circle_filled(r.center(), h / 2.0, p.soft);
+            }
+            if let Some(i) = ic {
+                icone(ui, r.center(), (h * 0.5).round(), i, p.text);
+            }
+            return;
+        }
+        _ => {
+            let fort = g == Genre::Principal || st.actif;
+            // p.bg est transparent sur image : l'encre de la pastille forte est fixée ici
+            let encre = if p.dark { hex(0x0F0F0F) } else { Color32::WHITE };
+            let (fond, fg) = if fort { (p.text, encre) } else { (p.soft, p.text) };
+            let fond = if st.survol && !fort { theme::blend(fond, p.text, 0.08) } else { fond };
+            pt.rect_filled(r, cr(h / 2.0), fond);
+            fg
+        }
+    };
+    let font = police_bouton(h);
+    let gt = (!t.is_empty()).then(|| galley(ui, t, font, fg));
+    let iw = if ic.is_some() { h * 0.47 } else { 0.0 };
+    let ecart = if ic.is_some() && gt.is_some() { 6.0 } else { 0.0 };
+    let total = iw + ecart + gt.as_ref().map_or(0.0, |g| g.size().x);
+    let mut x = (r.center().x - total / 2.0).round();
+    if let Some(i) = ic {
+        icone(ui, pos2(x + iw / 2.0, r.center().y), iw, i, fg);
+        x += iw + ecart;
+    }
+    if let Some(g) = gt {
+        let y = r.center().y - g.size().y / 2.0;
+        ui.painter().galley(pos2(x, y), g, fg);
+    }
+}
+
+/// Bouton au style actuel de Tube à la position donnée ; renvoie son rectangle.
 fn bt(ui: &Ui, e: &Etat, pos: Pos2, h: f32, g: Genre, st: EB, t: &str, ic: Option<Icon>) -> Rect {
     let r = Rect::from_min_size(pos, vec2(largeur(ui, g, t, ic, h), h));
-    bouton::peindre(ui, r, g, st, e.hab.verre_invisible(), t, ic, e.hab.palette());
+    bouton_tube(ui, r, g, st, t, ic, e.hab.palette());
     r
 }
 
@@ -427,7 +469,7 @@ fn a_video(ui: &mut Ui, e: &mut Etat) {
     let cy = vr.bottom() - 20.0;
     let mut x = vr.left() + 10.0;
     for ic in [Icon::Pause, Icon::Next, Icon::Volume] {
-        bouton::peindre(ui, Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0)), Genre::Icone, EB::default(), true, "", Some(ic), &pv);
+        bouton_tube(ui, Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0)), Genre::Icone, EB::default(), "", Some(ic), &pv);
         x += 36.0;
     }
     texte(ui, pos2(x + 6.0, cy), Align2::LEFT_CENTER, "13:32 / 22:48", fb(12.5), Color32::WHITE);
@@ -435,7 +477,7 @@ fn a_video(ui: &mut Ui, e: &mut Etat) {
     let mut x = vr.right() - 10.0;
     for ic in [Icon::Fullscreen, Icon::Half, Icon::Mini, Icon::Settings, Icon::Subs] {
         x -= 32.0;
-        bouton::peindre(ui, Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0)), Genre::Icone, EB::default(), true, "", Some(ic), &pv);
+        bouton_tube(ui, Rect::from_min_size(pos2(x, cy - 16.0), vec2(32.0, 32.0)), Genre::Icone, EB::default(), "", Some(ic), &pv);
         x -= 4.0;
     }
     texte(ui, pos2(x - 4.0, cy), Align2::RIGHT_CENTER, "4K", fb(12.0), Color32::WHITE);
@@ -670,7 +712,7 @@ fn b_video(ui: &mut Ui, e: &mut Etat) {
     verre(ui, e, tr, 14.0);
     let cy = tr.center().y;
     let r = Rect::from_min_size(pos2(tr.left() + 10.0, cy - 22.0), vec2(44.0, 44.0));
-    bouton::peindre(ui, r, Genre::Principal, EB::default(), e.hab.verre_invisible(), "", Some(Icon::Pause), &p);
+    bouton_tube(ui, r, Genre::Principal, EB::default(), "", Some(Icon::Pause), &p);
     let r = bt(ui, e, pos2(r.right() + 8.0, cy - 18.0), 36.0, Genre::Icone, EB::default(), "", Some(Icon::Back10));
     let r = bt(ui, e, pos2(r.right() + 4.0, cy - 18.0), 36.0, Genre::Icone, EB::default(), "", Some(Icon::Fwd10));
     let t = texte(ui, pos2(r.right() + 14.0, cy + 7.0), Align2::LEFT_CENTER, "9:05", fb(15.0), p.text);

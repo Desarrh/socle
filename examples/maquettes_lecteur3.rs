@@ -60,9 +60,58 @@ fn tex(ui: &Ui, nom: &str, chemin: PathBuf, taille: u32) -> TextureHandle {
 fn btn(ui: &Ui, id: &str, r: Rect, g: Genre, st: EB, inv: bool, t: &str, ic: Option<Icon>, info: &str, p: &Palette) {
     let resp = ui.interact(r, Id::new(("l3", id)), Sense::click());
     let st = EB { survol: st.survol || resp.hovered(), ..st };
-    bouton::peindre(ui, r, g, st, inv, t, ic, p);
+    peindre_actuel(ui, r, g, st, inv, t, ic, p);
     if !info.is_empty() {
         let _ = resp.on_hover_text(info);
+    }
+}
+
+/// Bouton au style ACTUEL des applis (celui de `theme::apply` : aplat `weak_bg_fill`, arrondi
+/// et bord du thème ; action principale en aplat d'accent). Verre invisible : pas de fond, un
+/// trait au survol ou quand le bouton est actif, icône détourée (le texte l'est par le socle).
+#[allow(clippy::too_many_arguments)]
+fn peindre_actuel(ui: &Ui, r: Rect, g: Genre, st: EB, inv: bool, t: &str, ic: Option<Icon>, p: &Palette) {
+    let w = &ui.visuals().widgets;
+    let v = if st.actif { &w.active } else if st.survol { &w.hovered } else { &w.inactive };
+    let rayon = v.corner_radius;
+    let pt = ui.painter();
+    let mut fg = p.text;
+    if inv {
+        let trait_ = if g == Genre::Principal || st.actif { Stroke::new(1.5, p.accent) } else if st.survol { v.bg_stroke } else { Stroke::NONE };
+        pt.rect_stroke(r, rayon, trait_, StrokeKind::Inside);
+        if g == Genre::Principal || st.actif {
+            fg = if p.dark { theme::blend(p.accent, Color32::WHITE, 0.35) } else { theme::blend(p.accent, Color32::BLACK, 0.2) };
+        }
+    } else if g == Genre::Principal {
+        let fond = if st.survol { theme::blend(p.accent, Color32::WHITE, 0.08) } else { p.accent };
+        pt.rect_filled(r, rayon, fond);
+        fg = p.on_accent;
+    } else {
+        pt.rect(r, rayon, v.weak_bg_fill, v.bg_stroke, StrokeKind::Inside);
+        if st.actif && g == Genre::Icone {
+            fg = p.accent;
+        }
+    }
+    let font = f(14.0);
+    let gal = (!t.is_empty()).then(|| pt.layout_no_wrap(t.to_string(), font.clone(), fg));
+    let iw = if ic.is_some() { 16.0 } else { 0.0 };
+    let ecart = if ic.is_some() && gal.is_some() { 8.0 } else { 0.0 };
+    let total = iw + ecart + gal.as_ref().map_or(0.0, |g| g.size().x);
+    let mut x = (r.center().x - total / 2.0).round();
+    if let Some(i) = ic {
+        let c = pos2(x + 8.0, r.center().y);
+        if inv {
+            let o = if p.dark { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
+            let d = 1.0 / ui.ctx().pixels_per_point();
+            for dv in [vec2(-d, 0.0), vec2(d, 0.0), vec2(0.0, -d), vec2(0.0, d)] {
+                icone(ui, c + dv, 16.0, i, o);
+            }
+        }
+        icone(ui, c, 16.0, i, fg);
+        x += iw + ecart;
+    }
+    if !t.is_empty() {
+        texte(ui, pos2(x, r.center().y), Align2::LEFT_CENTER, t, font, fg);
     }
 }
 
