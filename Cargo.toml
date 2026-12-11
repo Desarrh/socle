@@ -1,6 +1,6 @@
 [package]
 name = "socle"
-version = "0.1.8"
+version = "0.2.0"
 edition = "2024"
 description = "Socle commun des applis egui de Desarrh : thème, icônes, composants, recherche floue, palette Ctrl+K, images, utilitaires"
 license = "GPL-3.0-or-later"
@@ -14,6 +14,7 @@ theme = ["dep:egui"]
 icons = ["dep:egui"]
 keys = ["dep:egui"]                                  # raccourcis compatibles AZERTY (Ctrl+chiffre)
 ui = ["theme", "icons", "keys", "fuzzy"]                    # composants + palette Ctrl+K + champ d'autocomplétion
+habillage = ["ui", "images", "dep:serde", "dep:windows-sys"] # fond d'image, verre, accent tiré de l'image, identité des applis, onglet Apparence
 # --- logique pure (sans egui) ---
 fuzzy = ["dep:memchr"]                               # recherche floue + autocomplétion (historique)
 # --- images ---
@@ -29,7 +30,7 @@ testmode = ["dep:egui", "dep:windows-sys", "windows-sys/Win32_Graphics_Gdi", "wi
 instance = ["dep:windows-sys"]                       # instance unique (mutex + tube nommé)
 update = ["dep:serde_json", "dep:zip", "dep:sha2"]               # mise à jour GitHub Releases (curl.exe)
 # tout, pour la démo et les tests
-full = ["ui", "images", "img-exr", "img-svg", "img-jxl", "img-wic", "settings", "crash", "instance", "update", "testmode"]
+full = ["ui", "habillage", "images", "img-exr", "img-svg", "img-jxl", "img-wic", "settings", "crash", "instance", "update", "testmode"]
 
 [dependencies]
 egui = { version = "0.37.0", optional = true }    # sans default_fonts : les polices viennent de Windows (comme les apps)
@@ -62,6 +63,10 @@ required-features = ["ui", "images"]
 [[example]]
 name = "testmode_check"
 required-features = ["testmode", "theme"]
+
+[[example]]
+name = "maquettes"
+required-features = ["habillage", "testmode"]
 
 [[example]]
 name = "polices"

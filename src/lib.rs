@@ -7,7 +7,7 @@
 //!
 //! | Module | Feature | Contenu |
 //! |---|---|---|
-//! | [`theme`] | `theme` | palettes crème / bleu nuit, 19 rôles, `apply`, polices |
+//! | [`theme`] | `theme` | palettes crème / bleu nuit, 19 rôles, `apply`, polices, contraste, micro-animations ; avec `habillage` : fond d’image, verre, accent tiré de l’image, identité des applis, onglet Apparence |
 //! | [`icons`] | `icons` | 107 icônes vectorielles (grille 24, trait 1,8) |
 //! | [`keys`] | `keys` | raccourcis compatibles AZERTY (Ctrl+chiffre par la touche physique) |
 //! | [`ui`] | `ui` | toasts, texte tronqué, segmenté, modale, recherche, autocomplétion, palette Ctrl+K |

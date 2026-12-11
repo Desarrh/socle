@@ -32,5 +32,7 @@ crash|crash
 instance|instance
 update|update
 testmode|testmode
+ui + images (avant habillage)|ui,images
+habillage (inclut ui, images)|habillage
 full (tout)|full
 LISTE

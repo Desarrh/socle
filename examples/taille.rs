@@ -127,4 +127,18 @@ fn main() {
         }
         socle::update::cleanup_old();
     }
+    #[cfg(feature = "habillage")]
+    {
+        let mut h = socle::theme::Habillage::new(&ctx, socle::theme::identite::EXPLORATEUR, Default::default(), true);
+        let mut buf = vec![0u32; 64];
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            h.debut(ui.ctx());
+            h.panneau(ui, egui::Margin::same(4), |ui| ui.label("v"));
+            h.reglages(ui);
+            let _ = h.executer(ui.ctx(), &args[0]);
+            let _ = h.gerer_depot(ui.ctx());
+        });
+        h.composer(&ctx, &mut buf, 8, 8);
+        println!("{:?}", h.commandes().len());
+    }
 }

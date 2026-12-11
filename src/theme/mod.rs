@@ -5,6 +5,18 @@
 //! et de Tube (famille `bold` + police emoji). Les 4 copies étaient identiques par ailleurs.
 use egui::{Color32, CornerRadius, Stroke, Visuals};
 
+pub mod anim;
+pub mod couleur;
+
+#[cfg(feature = "habillage")]
+pub mod fond;
+#[cfg(feature = "habillage")]
+pub mod habillage;
+#[cfg(feature = "habillage")]
+pub mod identite;
+#[cfg(feature = "habillage")]
+pub use habillage::{Apparence, Habillage, ModeAccent, Retour, verre};
+
 /// Tailles de texte communes (DIRECTION.md §3).
 pub mod taille {
     /// Titres, onglets.
@@ -40,6 +52,25 @@ pub mod dim {
 /// Famille de police grasse (Segoe UI Bold), installée par [`install_fonts`].
 pub fn bold() -> egui::FontFamily {
     egui::FontFamily::Name("bold".into())
+}
+
+/// Famille « affiche » (Segoe UI Black) pour les grands titres, installée par
+/// [`install_display`]. Sans elle, egui retomberait sur une famille inconnue : n'utiliser
+/// qu'après l'installation.
+pub fn display() -> egui::FontFamily {
+    egui::FontFamily::Name("display".into())
+}
+
+/// Ajoute Segoe UI Black (~0,9 Mo en RAM) pour les titres « affiche » des applis dont
+/// l'identité le demande. Famille [`display`] ; repli sur Segoe UI pour les glyphes absents.
+pub fn install_display(ctx: &egui::Context) -> bool {
+    let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguibl.ttf") else { return false };
+    ctx.add_font(egui::epaint::text::FontInsert::new(
+        "segoe-black",
+        egui::FontData::from_owned(bytes),
+        vec![egui::epaint::text::InsertFontFamily { family: display(), priority: egui::epaint::text::FontPriority::Highest }],
+    ));
+    true
 }
 
 /// Vrai si Windows est en thème sombre (connu d'egui-winit au lancement). `None` = inconnu → clair.

@@ -285,6 +285,59 @@ Le changement est immédiat : la prochaine image est dans la nouvelle langue. Se
 5. Le texte tient dans son bouton ou sa colonne (capture `--capture` en anglais).
 6. Relecture par quelqu'un qui lit l'anglais couramment avant la release.
 
+## 11. Changements de la v0.2.0 : habillage (fond d'image, verre, accent, identité)
+
+Branche `habillage`, **pas encore taguée** : aucune appli ne la suit tant que ses choix de design ne sont pas faits. Aucun changement cassant : sans la feature `habillage`, tout reste comme avant. `socle::theme` devient un dossier (`theme/mod.rs`) ; les chemins `socle::theme::*` ne changent pas. Nouveautés sans feature : `theme::couleur` (contraste WCAG, TSL, couleur dominante), `theme::anim` (micro-animations), `install_display` / `display()` (Segoe UI Black pour les titres « affiche », +0,9 Mo de RAM, seulement si l'appli l'appelle).
+
+Feature `habillage` = `ui` + `images` + `serde` + `windows-sys`. Pour une appli sans `images` (Vigie, Tube, Centre), elle ajoute la taille de `images` (voir STACK.md §2).
+
+### Adopter l'habillage en 5 étapes
+
+**1. Réglages** : un champ dans les réglages de l'appli (les anciens fichiers se relisent tels quels) :
+
+```rust
+#[serde(default)]
+pub apparence: socle::theme::Apparence,
+```
+
+**2. Au démarrage**, après `install_fonts` (rien n'est lu sur disque : 0,03 à 0,2 ms mesurées) :
+
+```rust
+let mut hab = socle::theme::Habillage::new(&ctx, socle::theme::identite::EXPLORATEUR, reglages.apparence.clone(), sombre);
+```
+
+**3. Dans `run_ui`** : `hab.debut(ui.ctx())` en premier, puis `let p = *hab.palette();` à la place de `theme::palette(dark)` (accent et surfaces suivent le fond). Les panneaux deviennent du verre :
+
+```rust
+hab.panneau(ui, egui::Margin::same(12), |ui| { /* contenu */ });          // cadre + zone de verre
+let r = egui::Panel::left("cote").frame(hab.cadre()).show(ui, |ui| { … });  // panneau egui
+hab.marquer(ui.ctx(), r.response.rect, 0.0);
+```
+
+Sans image (fond uni), `cadre()` redonne la surface opaque du thème : le même code sert dans les deux cas.
+
+**4. Dans la boucle de rendu**, à la place du vidage du tampon :
+
+```rust
+// avant : buf.fill(pal.clear_u32());
+hab.composer(&ctx, &mut buf, w, h);   // fond + verre, puis egui dessine par-dessus
+renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
+```
+
+**5. Réglages, glisser-déposer et Ctrl+K** :
+- onglet « Apparence » : `if hab.reglages(ui) { reglages.apparence = hab.apparence.clone(); saver.touch(); }` ;
+- palette : ajouter `hab.commandes()` aux commandes, et pour l'id choisi : `match hab.executer(&ctx, &id) { Some(Retour::OuvrirApparence) => ouvrir l'onglet, Some(Retour::Fait) => enregistrer si hab.modifie(), None => commande de l'appli }` ;
+- glisser une image sur la fenêtre : `hab.gerer_depot(&ctx)` dans les applis où déposer n'a pas d'autre sens (Centre, Mémoire, Lanceur…). **Explorateur** : déposer veut dire copier, donc le dépôt n'est pris que dans l'onglet Apparence (`reglages` le gère seul) ;
+- vue courante (fond propre à une vue) : `hab.vue("dev")` quand l'appli change de vue.
+
+### Ce qu'il faut savoir
+
+- **Coût** : la préparation (décodage réduit, flou, voile, verre, contrôle du contraste) tourne sur un thread, une fois par taille de fenêtre ou par réglage, puis reste en cache dans `%LOCALAPPDATA%\<App>\fonds\` (8 fonds au plus). Par image dessinée, `composer` remplace le `fill` pour à peu près le même coût. Au repos : rien (mesures dans STACK.md §6).
+- **Le verre est le fond très flou et teinté**, copié sous le panneau avant le rendu : il ne floute pas le contenu d'egui qui serait dessous. Les fenêtres flottantes (menus, palette, modales) gardent un remplissage presque opaque (`window_fill`).
+- **Contraste** : l'opacité du verre est calculée pour que le texte secondaire (`muted`) garde un contraste d'au moins 4,5 à l'endroit le plus défavorable de l'image, puis vérifiée sur le résultat. Le texte directement posé sur le fond n'est pas garanti : `hab.calques().map(|c| c.texte_lisible_sur_base)` le dit, sinon le mettre sur du verre.
+- **Animations** : `theme::anim::{t, fond, soulever}` (150 ms). Coupées par l'utilisateur (Apparence) ou si Windows demande moins d'animations.
+- **Tests et maquettes** : `hab.set_dossier_cache("MonAppliTest")` pour ne pas écrire dans le cache de la vraie appli (règle n° 0).
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.

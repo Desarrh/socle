@@ -1,6 +1,6 @@
 # Socle — stack technique (document de référence)
 
-Bibliothèque Rust commune aux applis egui de Desarrh : `explorateur`, `lecteur-universel`, `vigie` et `tube`. Version 0.1.7. Dépôt public : https://github.com/Desarrh/socle. Guide d'adoption par app : [MIGRATION.md](MIGRATION.md).
+Bibliothèque Rust commune aux applis egui de Desarrh : `explorateur`, `lecteur-universel`, `vigie` et `tube`. Version 0.2.0 (branche `habillage`, pas encore taguée). Dépôt public : https://github.com/Desarrh/socle. Guide d'adoption par app : [MIGRATION.md](MIGRATION.md).
 
 **Vocabulaire du document**
 - **Tube** (majuscule) désigne l'app de lecture YouTube. Le canal Windows qui relie deux instances d'une même app est appelé **tube nommé** (*named pipe*).
@@ -56,6 +56,7 @@ La colonne « Dépendances » ne liste que ce que la feature ajoute elle-même.
 | `keys` | raccourcis compatibles AZERTY | egui |
 | `fuzzy` | `fuzzy`, `autocomplete` (sans egui) | memchr |
 | `ui` | composants, champ d'autocomplétion, palette Ctrl+K, aide F1 (active `theme`, `icons`, `keys`, `fuzzy`) | — |
+| `habillage` | fond d'image, verre, accent tiré de l'image, identité des applis, onglet Apparence (active `ui`, `images`) | serde, windows-sys |
 | `images` | décodage, miniatures, cache disque, pool | image, qoi, memchr |
 | `img-exr` / `img-svg` / `img-jxl` / `img-wic` | formats lourds, optionnels | exr / resvg / jxl-oxide / windows |
 | `settings` | réglages JSON | serde, serde_json |
@@ -86,6 +87,7 @@ Mesurée par `sh scripts/taille.sh` (le 20/11, v0.1.4 à v0.1.5 ; les features d
 | `instance` | +33 Ko | |
 | `update` | +408 Ko | zip et serde_json sont déjà dans l'explorateur et le lecteur |
 | `testmode` | +5 Ko | |
+| `habillage` | +2 204 Ko | mesuré le 11/12 (v0.2.0) : inclut `ui` + `images` (+1 432 Ko) ; l'habillage seul ajoute **+772 Ko** (traitement d'image, sélecteur de couleur, serde, réglages) |
 | `full` | +5 919 Ko | |
 
 Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle ne les active pas.
@@ -110,6 +112,8 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 - `cargo run --release --example demo --features full [-- dossier]`
 - `cargo run --release --example demo --features full -- --capture <dossier>` (captures PNG sans fenêtre)
 - `cargo run --release --example testmode_check --features "theme testmode"`
+- `cargo run --release --example maquettes --features "habillage testmode" -- tout C:\Dev\maquettes` (maquettes d'habillage, fenêtres de test invisibles, capture `PrintWindow`, mesures)
+- `cargo test --release --features full mesure_ -- --ignored --nocapture` (coût de la copie du fond et de sa préparation)
 - `sh scripts/taille.sh`
 
 ### Alternatives écartées
@@ -133,7 +137,12 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | Fichier | Rôle |
 |---|---|
 | `src/lib.rs` | modules derrière leurs features, `Cancel` (jeton d'annulation partagé), `VERSION` |
-| `src/theme.rs` | `Palette` (19 rôles de couleur), `palette(dark)`, `apply`, `install_fonts`, `install_fonts_with`, `FontOptions`, `font_definitions`, `blend`, `system_dark`, constantes `taille`, `arrondi`, `dim` |
+| `src/theme/mod.rs` | `Palette` (19 rôles de couleur), `palette(dark)`, `apply`, `install_fonts`, `install_fonts_with`, `install_display`, `display`, `FontOptions`, `font_definitions`, `blend`, `system_dark`, constantes `taille`, `arrondi`, `dim` |
+| `src/theme/couleur.rs` | luminance et contraste WCAG, `opacite_min`, TSL, `accent_lisible`, `dominante` (couleur vive d'une image) |
+| `src/theme/anim.rs` | micro-animations : `DUREE` (150 ms), `t`, `fond` (survol en fondu, clic immédiat), `soulever`, `regler`, `windows_reduit` |
+| `src/theme/fond.rs` | (`habillage`) `Source`, `Fond`, `Cadrage`, `Calques`, `preparer`, `flouter`, `copier`, `resoudre`, `fond_windows`, `spotlight`, cache disque QOI |
+| `src/theme/identite.rs` | (`habillage`) `Identite`, `Personnalite`, les 9 identités (`EXPLORATEUR`, `LANCEUR`, `MEMOIRE`, `BILAN`, `TACHES`, `LECTEUR`, `TUBE`, `VIGIE`, `CENTRE`) |
+| `src/theme/habillage.rs` | (`habillage`) `Habillage` (`debut`, `palette`, `cadre`, `panneau`, `marquer`, `composer`, `reglages`, `commandes`, `executer`, `gerer_depot`), `Apparence`, `ModeAccent`, `Retour`, `verre` |
 | `src/icons.rs` | `enum Icon`, `paint`, `button`, `wide`, `Look`, `Icon::for_extension` |
 | `src/keys.rs` | `effective`, `pressed`, `consume`, `consume_ctrl_digit` : touche physique pour la rangée des chiffres |
 | `src/fuzzy.rs` | `fold` (accents, casse), `Index` (entrées repliées une fois), `search`, `score`, `kind`, `highlight` |
@@ -160,6 +169,7 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | Fichier | Rôle |
 |---|---|
 | `examples/demo.rs` | démo complète (boucle winit et rendu CPU des apps, mode `--capture`) |
+| `examples/maquettes.rs` | maquettes d'habillage (Explorateur, Lanceur, Mémoire, Centre, onglet Apparence), même boucle que les apps, captures dans `C:\Dev\maquettes\` |
 | `examples/testmode_check.rs` | vraie fenêtre winit + egui en mode test : compte les images dessinées, capture, vérifie le focus |
 | `examples/polices.rs` | RAM de chaque police facultative |
 | `examples/i18n_cout.rs` | RAM des tables de traduction et durée d'un `tr!` |
@@ -185,6 +195,7 @@ Le socle porte la direction artistique commune aux 4 apps egui (document de dire
 - **Thème** : repris de l'explorateur, plus ce que le lecteur et Tube avaient ajouté (famille `bold`, police emoji). Ces polices sont facultatives depuis la v0.1.3. Les 4 copies étaient identiques, hors fins de ligne.
 - **Ajouts** : `Palette::seg_on()` (bouton actif du contrôle segmenté) et `clear_u32()` (vidage du tampon de rendu). Constantes `taille`, `arrondi` et `dim`.
 - **Icônes** : grille 24 × 24, trait 1,8 (au moins 1,2 px), couleur passée par l'app. Les icônes du lecteur gardent leur dessin. Celles de Tube aussi, agrandies pour avoir la même taille optique. Les nouvelles (fichiers, navigation, Vigie) suivent le même style : contour, coins arrondis, rares aplats.
+- **Habillage** (v0.2.0, feature `habillage`) : chaque appli a une **identité** (accent, icône, arrondi, densité, titres « affiche » en Segoe UI Black, fond de départ) pour que les applis ne se ressemblent plus. Fond au choix par appli ou par vue : image, dossier en diaporama, fond d'écran Windows, Windows Spotlight, uni. Panneaux en **verre** : le fond très flou et teinté juste assez pour le contraste. Accent tiré de l'image, de l'appli, ou choisi. Micro-animations de 150 ms (survol en fondu, clic immédiat, cartes qui se soulèvent), coupées sur demande ou si Windows demande moins d'animations. Inspirations : Ultimate (fond d'artwork flouté, accent par image, jaquettes qui se soulèvent), Files, Arc, Raycast, Mica/Acrylic, Liquid Glass. Maquettes : `C:\Dev\maquettes\`.
 - **Composants** : contrôle segmenté, modale sur fond assombri, palette Ctrl+K, liste d'autocomplétion (icône horloge pour l'historique), toasts dans la barre d'état (4 s, 8 s pour une erreur). La modale et les listes s'affichent sans fondu, dans la même image que l'action.
 
 ## 5. Conventions
@@ -213,7 +224,7 @@ Le socle porte la direction artistique commune aux 4 apps egui (document de dire
 
 ## 6. Fonctionnalités (ce qui marche aujourd'hui)
 
-Testé par `cargo test --release --features full` (46 tests) et `cargo bench --features full`.
+Testé par `cargo test --release --features full` (64 tests, 1 mesure ignorée par défaut) et `cargo bench --features full`.
 
 Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Windows 11. Les durées dépendent de la machine et de sa charge.
 
@@ -230,6 +241,14 @@ Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Window
   - tonification des images flottantes.
 
   Mesures sur 1 thread : JPEG 24 Mpx en 135 ms en entier, **38 ms en miniature 256** (réduit par WIC) ; PSD 4000×3000 en 143 ms, **13 ms en miniature** ; PNG 4K en 84 ms ; miniature lue dans le cache **0,2 ms** ; SVG en 256 px 0,2 ms.
+- **Habillage** (v0.2.0) :
+  - **démarrage inchangé** : `Habillage::new` ne lit rien sur disque (0,03 à 0,2 ms mesurées) ; la première image s'affiche sur le fond uni du thème, le fond arrive dès qu'il est prêt (thread `socle-fond`) ;
+  - **préparation**, une fois par taille de fenêtre ou par réglage : décodage réduit (WIC), cadrage autour du point focal, flou (3 boîtes, au quart de la taille), voile, calque de verre teinté, contrôle du contraste, accent. Fenêtre de 1600×1000, image 3840×2400 : **fond prêt 150 à 180 ms après la 1re image** la première fois, **15 à 60 ms** quand il est en cache (`%LOCALAPPDATA%\<App>\fonds\`, 8 fonds au plus). `preparer` seul, 3840×2400 → 2560×1440 : 95 à 130 ms ;
+  - **par image dessinée** : `composer` copie le fond et le verre à la place du `fill` ; 2560×1440 : **1,4 à 2,1 ms** contre 1,1 à 1,6 ms pour un `fill` (chaque pixel écrit une fois) ; pendant un redimensionnement, 2,4 à 2,9 ms (image étirée en attendant la nouvelle, reprise après 150 ms de calme). Image entière (egui + fond) des maquettes à 1600×1000 : 3,3 à 5,5 ms sur une machine calme ;
+  - **au repos** : 0 ms de CPU sur 2 s pour les 9 maquettes (au plus un tic d'horloge de 15,6 ms dans certains essais), et egui ne redemande aucune image. Le diaporama ne sonde pas : une seule demande d'image au moment du changement ;
+  - **mémoire** : le verre, et la base quand elle est floue, sont gardés à demi-résolution : ~7 Mo à 2560×1440 (~18 Mo si la base est nette), au lieu de ~29 Mo ;
+  - **contraste vérifié** : l'opacité du verre garantit un contraste ≥ 4,5 (WCAG AA) au texte secondaire, mesuré au 99,5ᵉ centile le plus défavorable de l'image réelle (tests sur fond blanc, noir, ciel clair) ; l'accent tiré de l'image est rendu lisible (contraste ≥ 3) ;
+  - onglet **Apparence** commun (`reglages`), commandes Ctrl+K (`commandes`, `executer`), glisser-déposer d'une image ou d'un dossier (`gerer_depot`, `depot`), fond propre à une vue, réglages `Apparence` relus depuis un fichier vide ou ancien.
 - **Utilitaires** :
   - réglages : `.tmp` unique par écriture, `sync_all` avant le renommage, fichier abîmé gardé en `.bad`, enregistrement différé `Saver` avec `flush` à la fermeture et erreurs remontées (`take_error`) ;
   - `crash.log` et `pending()` au lancement suivant ; une panique survenue à l'intérieur du `catch_unwind` du `Pool` (le décodage lui-même) est journalisée sans être signalée comme plantage ; ailleurs, y compris dans le rappel `wake` de l'app, elle est signalée ;
@@ -308,6 +327,13 @@ Chaque limite est suivie de ce qui la contient aujourd'hui.
 ` ne peut pas être dans une table : il faut le couper ;
   - `missing` ne voit que les littéraux passés directement à `tr!` / `tr` ; un texte passé par une variable ou une constante se vérifie à la main ;
   - les messages d'erreur sont traduits au moment où ils sont fabriqués : un toast déjà affiché garde sa langue.
+- **Habillage** :
+  - le verre est le **fond** flouté, pas ce qu'egui dessine dessous : une fenêtre flottante (menu, palette, modale) garde un remplissage presque opaque ;
+  - le contraste n'est garanti que pour le texte posé sur le verre ; sur la base, `Calques::texte_lisible_sur_base` le dit ;
+  - sur une image très claire, le contraste impose un verre presque opaque : l'image ne se voit plus qu'autour des panneaux (choix assumé : lisibilité d'abord) ;
+  - le fond n'existe que dans les applis qui adoptent `Habillage::composer` dans leur boucle de rendu (MIGRATION.md §11) ;
+  - Windows Spotlight : la dernière image en paysage des dossiers de Spotlight ; sur un PC où Spotlight n'est pas activé, les images Spotlight fournies avec Windows ;
+  - pas de cadrage « mosaïque » ni « centré » ; pas de dégradé comme source (une image générée fait l'affaire, comme dans la maquette « Atelier »).
 - **Windows uniquement** : `instance`, `testmode`, `img-wic` et `update` (`curl.exe`, `CREATE_NO_WINDOW`). `paths` lit `%APPDATA%` et `%LOCALAPPDATA%`. Le reste est portable.
 
 ## 9. Pistes QoL (non implémentées, à valider)
