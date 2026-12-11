@@ -32,6 +32,35 @@ fn catalogue() -> Vec<Maquette> {
             survol: Some(pos2(820.0, 720.0)),
             dessin: table,
         },
+        Maquette {
+            nom: "lecteur3-a-video",
+            appli: identite::LECTEUR,
+            sombre: true,
+            // le fond EST la vidéo : image nette plein cadre, verre à 0 %
+            fond: Fond { exact: true, flou_verre: 0.0, ..image(wall("ThemeC", "img29.jpg"), 0.0, 0.2, 0.0, [0.5, 0.5]) },
+            accent: ModeAccent::Perso(0xE8A33D),
+            survol: None,
+            dessin: a_video,
+        },
+        Maquette {
+            nom: "lecteur3-a-image",
+            appli: identite::LECTEUR,
+            sombre: true,
+            // le fond est la photo elle-même, très floue ; la photo entière est posée dessus, nette
+            fond: Fond { exact: true, flou_verre: 0.0, ..image(wall("ThemeC", "img28.jpg"), 0.9, 0.3, 0.0, [0.5, 0.5]) },
+            accent: ModeAccent::Perso(0xE8A33D),
+            survol: Some(pos2(700.0, 590.0)),
+            dessin: a_image,
+        },
+        Maquette {
+            nom: "lecteur3-a-document",
+            appli: identite::LECTEUR,
+            sombre: true,
+            fond: Fond { exact: true, flou_verre: 0.0, ..image(wall("ThemeD", "img32.jpg"), 0.0, 0.32, 0.0, [0.5, 0.5]) },
+            accent: ModeAccent::Perso(0xE8A33D),
+            survol: None,
+            dessin: a_document,
+        },
     ]
 }
 
@@ -478,4 +507,324 @@ fn table(ui: &mut Ui, e: &mut Etat) {
         }
         let _ = resp.on_hover_text(infos2[i]);
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Variantes de A pour les autres contenus : même principe (aucun panneau, contenu dominant,
+// titre et compteur d'affiche, liste du dossier à droite, verre à 0 %).
+// ---------------------------------------------------------------------------------------------
+
+fn a_entete(ui: &Ui, p: &Palette, x0: f32, y0: f32, dossier: &str, titre: &str, taille: f32, infos: &[&str]) -> Rect {
+    texte(ui, pos2(x0, y0 + 46.0), Align2::LEFT_TOP, dossier, fb(13.0), p.muted);
+    let t = texte(ui, pos2(x0 - 3.0, y0 + 62.0), Align2::LEFT_TOP, titre, fd(taille), p.text);
+    let mut x = x0;
+    for (i, s) in infos.iter().enumerate() {
+        let r = texte(ui, pos2(x, t.bottom() + 6.0), Align2::LEFT_TOP, s, mono(13.0), if i == 0 { p.text } else { p.muted });
+        x = r.right() + 18.0;
+    }
+    t
+}
+
+fn a_icones(ui: &Ui, p: &Palette, inv: bool, x1: f32, y: f32) {
+    let mut bx = x1;
+    for (id, ic, info) in [("plein", Icon::Fullscreen, "Plein écran (F)"), ("cmd", Icon::Command, "Commandes (Ctrl+K)"), ("ouvrir", Icon::Open, "Ouvrir (Ctrl+O)")] {
+        btn(ui, id, Rect::from_min_size(pos2(bx - 32.0, y), vec2(32.0, 32.0)), Genre::Icone, EB::default(), inv, "", Some(ic), info, p);
+        bx -= 38.0;
+    }
+}
+
+fn a_liste(ui: &Ui, p: &Palette, lx0: f32, x1: f32, y0: f32, pos: &str, items: &[(&str, &str)], cur: usize) {
+    texte(ui, pos2(x1, y0), Align2::RIGHT_TOP, pos, mono(12.0), p.muted);
+    let mut y = y0 + 26.0;
+    for (i, (nom, d)) in items.iter().enumerate() {
+        let c = i == cur;
+        let cy = y + 12.0;
+        if c {
+            ui.painter().rect_filled(Rect::from_min_size(pos2(lx0 - 14.0, cy - 9.0), vec2(2.5, 18.0)), cr(0.0), p.accent);
+        }
+        texte(ui, pos2(lx0, cy), Align2::LEFT_CENTER, &format!("{:02}", i + 1), mono(12.0), if c { p.accent } else { p.muted });
+        texte(ui, pos2(lx0 + 30.0, cy), Align2::LEFT_CENTER, nom, if c { fb(14.0) } else { f(14.0) }, if c { p.text } else { p.text.gamma_multiply(0.82) });
+        texte(ui, pos2(x1, cy), Align2::RIGHT_CENTER, d, mono(12.0), p.muted);
+        y += 26.0;
+    }
+}
+
+/// Rangée de boutons-icônes (36 pt) ; `principal` = le gros bouton de lecture.
+fn a_rangee(ui: &Ui, p: &Palette, inv: bool, mut x: f32, ym: f32, items: &[(&str, Icon, &str, u8)]) -> f32 {
+    for (id, ic, info, genre) in items {
+        match genre {
+            1 => {
+                btn(ui, id, Rect::from_min_size(pos2(x + 4.0, ym - 26.0), vec2(52.0, 52.0)), Genre::Principal, EB::default(), inv, "", Some(*ic), info, p);
+                x += 66.0;
+            }
+            2 => {
+                btn(ui, id, Rect::from_min_size(pos2(x, ym - 18.0), vec2(36.0, 36.0)), Genre::Icone, EB { actif: true, ..EB::default() }, inv, "", Some(*ic), info, p);
+                x += 42.0;
+            }
+            9 => x += 22.0,
+            _ => {
+                btn(ui, id, Rect::from_min_size(pos2(x, ym - 18.0), vec2(36.0, 36.0)), Genre::Icone, EB::default(), inv, "", Some(*ic), info, p);
+                x += 42.0;
+            }
+        }
+    }
+    x
+}
+
+/// Compteur d'affiche : grand nombre + petit total. Renvoie le rectangle du grand nombre.
+fn a_compteur(ui: &Ui, p: &Palette, x0: f32, bas: f32, grand: &str, taille: f32, petit: &str) -> Rect {
+    let c = texte(ui, pos2(x0 - 4.0, bas), Align2::LEFT_BOTTOM, grand, fd(taille), p.text);
+    texte(ui, pos2(c.right() + 10.0, c.bottom() - taille * 0.21), Align2::LEFT_BOTTOM, petit, f(20.0), p.muted);
+    c
+}
+
+fn a_video(ui: &mut Ui, e: &mut Etat) {
+    let p = *e.hab.palette();
+    let inv = e.hab.verre_invisible();
+    let ec = ui.max_rect();
+    let (x0, x1) = (ec.left() + 56.0, ec.right() - 56.0);
+    let (fort, doux, acc) = (p.text, p.muted, p.accent);
+    a_entete(ui, &p, x0, ec.top(), "Randonnée, lac", "randonnee-lac", 66.0, &["MP4", "H.264", "3840 × 2160", "29,97 i/s", "1,42 Go"]);
+    a_icones(ui, &p, inv, x1, ec.top() + 40.0);
+    let vids = [("randonnee-lac-01.mp4", "09:31"), ("randonnee-lac-02.mp4", "14:05"), ("randonnee-lac.mp4", "12:48"), ("bivouac-nuit.mov", "03:42"), ("drone-cretes.mkv", "06:15"), ("descente.mp4", "22:07")];
+    a_liste(ui, &p, x1 - 300.0, x1, ec.top() + 104.0, "3 / 8", &vids, 2);
+
+    // frise : les images de la vidéo (un panoramique), l'extrait entre crochets
+    let duree = 768.0;
+    let (t_in, t_out, t_lec) = (130.0, 335.2, 252.0);
+    let (fy0, fh) = (ec.top() + 530.0, 62.0);
+    let xt = |t: f32| x0 + (x1 - x0) * t / duree;
+    let (xi, xo, xl) = (xt(t_in), xt(t_out), xt(t_lec));
+    let n = 12;
+    let iw = (x1 - x0) / n as f32;
+    let i29 = mur(e, "img29");
+    for k in 0..n {
+        let r = Rect::from_min_size(pos2(x0 + k as f32 * iw, fy0), vec2(iw - 1.0, fh));
+        let u = 0.04 * k as f32;
+        let z = 0.55 - 0.012 * k as f32;
+        detail(ui, e, i29, [u, 0.25, (u + z).min(1.0), 0.25 + z * 0.9], r, 0.0);
+    }
+    // hors extrait : voilé
+    let voile = Color32::from_black_alpha(115);
+    ui.painter().rect_filled(Rect::from_min_max(pos2(x0, fy0), pos2(xi, fy0 + fh)), cr(0.0), voile);
+    ui.painter().rect_filled(Rect::from_min_max(pos2(xo, fy0), pos2(x1, fy0 + fh)), cr(0.0), voile);
+    let (yh, yb) = (fy0 - 30.0, fy0 + fh + 8.0);
+    for (xx, t, dx) in [(xi, t_in, 1.0), (xo, t_out, -1.0)] {
+        ui.painter().vline(xx, yh..=yb, Stroke::new(1.5, acc));
+        ui.painter().hline(xx..=xx + 8.0 * dx, yh, Stroke::new(1.5, acc));
+        ui.painter().hline(xx..=xx + 8.0 * dx, yb, Stroke::new(1.5, acc));
+        ui.painter().rect_stroke(Rect::from_min_max(pos2(xx.min(xx + 3.0 * dx), fy0), pos2(xx.max(xx + 3.0 * dx), fy0 + fh)), cr(0.0), Stroke::new(1.5, acc), StrokeKind::Inside);
+        texte(ui, pos2(xx + 14.0 * dx, yh + 1.0), if dx > 0.0 { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER }, &mmss(t), mono(13.0), acc);
+    }
+    ui.painter().hline(xi..=xo, fy0, Stroke::new(1.5, acc));
+    ui.painter().hline(xi..=xo, fy0 + fh, Stroke::new(1.5, acc));
+    texte(ui, pos2((xi + xo) / 2.0, yh + 1.0), Align2::CENTER_CENTER, "3 min 25", fb(15.0), acc);
+    // moments forts (bruits soudains, touche N) : petits triangles au-dessus de la frise
+    for t in [62.0, 188.0, 301.0, 455.0, 610.0, 702.0] {
+        let x = xt(t);
+        let y = fy0 - 6.0;
+        ui.painter().add(Shape::convex_polygon(vec![pos2(x - 4.0, y - 6.0), pos2(x + 4.0, y - 6.0), pos2(x, y)], fort.gamma_multiply(0.85), Stroke::NONE));
+    }
+    ui.painter().vline(xl, (fy0 - 14.0)..=yb, Stroke::new(2.0, fort));
+    // règle
+    let yr = yb + 10.0;
+    let mut t = 0.0;
+    while t <= duree {
+        let xx = xt(t);
+        let grand = (t as u32) % 120 == 0;
+        ui.painter().vline(xx, yr..=yr + if grand { 7.0 } else { 4.0 }, Stroke::new(1.0, doux));
+        if grand {
+            texte(ui, pos2(xx + 3.0, yr + 9.0), Align2::LEFT_TOP, &format!("{}:00", (t / 60.0) as u32), mono(10.5), doux);
+        }
+        t += 30.0;
+    }
+
+    // bas : compteur, lecture, puis capture et extrait
+    let cpt = a_compteur(ui, &p, x0, ec.top() + 748.0, "04:12", 84.0, "/ 12:48");
+    let ym = cpt.center().y + 4.0;
+    let mut bx = a_rangee(ui, &p, inv, cpt.right() + 120.0, ym, &[
+        ("prec", Icon::StepBack, "Vidéo précédente (PgPréc)", 0),
+        ("m10", Icon::Back10, "−10 s (J)", 0),
+        ("lecture", Icon::Pause, "Pause (Espace)", 1),
+        ("p10", Icon::Fwd10, "+10 s (L)", 0),
+        ("suiv", Icon::Next, "Vidéo suivante (PgSuiv)", 0),
+        ("", Icon::Dot, "", 9),
+        ("st", Icon::Subs, "Sous-titres (V)", 2),
+    ]);
+    btn(ui, "vitesse", Rect::from_min_size(pos2(bx, ym - 16.0), vec2(56.0, 32.0)), Genre::Secondaire, EB::default(), inv, "1,25×", None, "Vitesse", &p);
+    bx += 70.0;
+    icone(ui, pos2(bx + 8.0, ym), 18.0, Icon::VolumeLevel(2), doux);
+    let vol = Rect::from_min_size(pos2(bx + 26.0, ym - 1.0), vec2(80.0, 2.0));
+    ui.painter().rect_filled(vol, cr(0.0), doux.gamma_multiply(0.5));
+    ui.painter().rect_filled(Rect::from_min_size(vol.min, vec2(80.0 * 0.72, 2.0)), cr(0.0), fort);
+    let rx = Rect::from_min_size(pos2(x1 - 116.0, ym - 18.0), vec2(116.0, 36.0));
+    btn(ui, "extraire", rx, Genre::Principal, EB::default(), inv, "Extraire", Some(Icon::Scissors), "Enregistrer l'extrait à côté (Ctrl+S)", &p);
+    let rf = Rect::from_min_size(pos2(rx.left() - 72.0, ym - 18.0), vec2(64.0, 36.0));
+    btn(ui, "format", rf, Genre::Secondaire, EB::default(), inv, "MP4", None, "Format : MP4 (copie rapide ou à l'image près), GIF, MP3", &p);
+    btn(ui, "capture", Rect::from_min_size(pos2(rf.left() - 44.0, ym - 18.0), vec2(36.0, 36.0)), Genre::Icone, EB::default(), inv, "", Some(Icon::Camera), "Capturer l'image (C)", &p);
+}
+
+fn a_image(ui: &mut Ui, e: &mut Etat) {
+    let p = *e.hab.palette();
+    let inv = e.hab.verre_invisible();
+    let ec = ui.max_rect();
+    let (x0, x1) = (ec.left() + 56.0, ec.right() - 56.0);
+    let (fort, doux, acc) = (p.text, p.muted, p.accent);
+    a_entete(ui, &p, x0, ec.top(), "Lacs 2026", "aube-cretes", 66.0, &["JPEG", "3840 × 2160", "8,3 Mpx", "3,4 Mo"]);
+    texte(ui, pos2(x0, ec.top() + 196.0), Align2::LEFT_TOP, "14/09/2026  06:48", mono(13.0), doux);
+    a_icones(ui, &p, inv, x1, ec.top() + 40.0);
+
+    // la photo entière, nette, à droite ; zoom écrit dans le coin
+    let big = tex(ui, "a-image", wall("ThemeC", "img28.jpg"), 1600);
+    let ir = Rect::from_min_size(pos2(x1 - 704.0, ec.top() + 92.0), vec2(704.0, 396.0));
+    egui::Image::new((big.id(), ir.size())).paint_at(ui, ir);
+    texte(ui, pos2(ir.left() - 14.0, ir.bottom()), Align2::RIGHT_BOTTOM, "23 %", mono(13.0), doux);
+
+    // bande du dossier : les 15 fichiers, vraies proportions
+    let noms = ["img30", "img34", "img28", "img33", "img29", "img31", "img32", "img19", "img35", "img0", "img30", "img28", "img34", "img29", "img31"];
+    let zones: [[f32; 4]; 15] = [
+        [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0],
+        [0.3, 0.25, 0.75, 0.75], [0.5, 0.55, 1.0, 1.0], [0.25, 0.2, 0.75, 0.8], [0.0, 0.3, 0.6, 0.8], [0.1, 0.4, 0.6, 0.9],
+    ];
+    let ratios = [1.5, 0.667, 1.78, 1.0, 1.333, 1.78, 0.75, 1.78, 0.667, 1.333, 1.0, 1.5, 0.75, 1.333, 1.5];
+    let infos = ["dunes-aube.jpg", "pivoine.heic", "aube-cretes.jpg", "jade.jpg", "berge-nord.heic", "dunes-lac.jpg", "voile.jpg", "bleu-nuit.png", "ruban-gris.jpg", "bleu-jour.png", "soleil-bas.jpg", "rive-herbes.jpg", "rose.heic", "foret-reflet.jpg", "lac-plat.webp"];
+    let (rs, _) = ligne_justifiee(x0, x1 - x0, ec.top() + 532.0, 8.0, &ratios);
+    for (i, r) in rs.iter().enumerate() {
+        detail(ui, e, mur(e, noms[i]), zones[i], *r, 2.0);
+        let resp = ui.interact(*r, Id::new(("ai", i)), Sense::click());
+        if i == 2 {
+            ui.painter().rect_stroke(r.expand(4.0), cr(5.0), Stroke::new(2.0, acc), StrokeKind::Inside);
+        } else if resp.hovered() {
+            ui.painter().rect_stroke(*r, cr(2.0), Stroke::new(1.5, fort), StrokeKind::Inside);
+        }
+        let _ = resp.on_hover_text(infos[i]);
+    }
+
+    // bas : compteur de position, outils, conversion
+    let cpt = a_compteur(ui, &p, x0, ec.top() + 748.0, "3", 96.0, "/ 15");
+    let ym = cpt.center().y + 6.0;
+    a_rangee(ui, &p, inv, cpt.right() + 120.0, ym, &[
+        ("prec", Icon::ArrowLeft, "Image précédente (←)", 0),
+        ("suiv", Icon::ArrowRight, "Image suivante (→)", 0),
+        ("", Icon::Dot, "", 9),
+        ("rotg", Icon::RotL, "Tourner à gauche (Maj+R)", 0),
+        ("rotd", Icon::RotR, "Tourner à droite (R)", 0),
+        ("mir", Icon::FlipH, "Miroir", 0),
+        ("rog", Icon::Crop, "Rogner", 0),
+        ("taille", Icon::Resize, "Redimensionner", 0),
+    ]);
+    let rx = Rect::from_min_size(pos2(x1 - 128.0, ym - 18.0), vec2(128.0, 36.0));
+    btn(ui, "convertir", rx, Genre::Principal, EB::default(), inv, "Convertir", Some(Icon::Convert), "Convertir (à côté de l'original)", &p);
+    let rf = Rect::from_min_size(pos2(rx.left() - 80.0, ym - 18.0), vec2(72.0, 36.0));
+    btn(ui, "format", rf, Genre::Secondaire, EB::default(), inv, "WEBP", None, "Format : PDF, PNG, JPG, WEBP, GIF, TIFF, ICO", &p);
+}
+
+/// Page de PDF dessinée (titres, lignes de texte, schéma). `grand` : la page lue, avec ses titres.
+fn page_pdf(ui: &Ui, r: Rect, n: u32, grand: bool, recherche: Option<Color32>) {
+    let papier = hex(0xFBFAF7);
+    let encre = hex(0x2A2D33);
+    let gris = hex(0xB9BCC3);
+    ui.painter().rect_filled(r, cr(if grand { 2.0 } else { 1.0 }), papier);
+    let s = r.width() / 500.0;
+    let mx = 56.0 * s;
+    let (x0, x1) = (r.left() + mx, r.right() - mx);
+    let mut y = r.top() + 60.0 * s;
+    let mut graine = n.wrapping_mul(97) | 1;
+    if grand {
+        texte(ui, pos2(x0, y), Align2::LEFT_TOP, "4. Raccordement du conduit", fb(19.0), encre);
+        y += 40.0;
+    } else {
+        ui.painter().rect_filled(Rect::from_min_size(pos2(x0, y), vec2((x1 - x0) * 0.6, 12.0 * s)), cr(0.0), encre);
+        y += 34.0 * s;
+    }
+    let lh = 15.0 * s;
+    for bloc in 0..4 {
+        let lignes = 3 + (xorshift(&mut graine) * 4.0) as usize;
+        for k in 0..lignes {
+            let fin = if k == lignes - 1 { 0.35 + 0.5 * xorshift(&mut graine) } else { 0.96 + 0.04 * xorshift(&mut graine) };
+            let lr = Rect::from_min_size(pos2(x0, y), vec2((x1 - x0) * fin, 5.0 * s.max(0.4)));
+            ui.painter().rect_filled(lr, cr(0.0), gris);
+            if let (Some(c), true, 1, 1) = (recherche, grand, bloc, k) {
+                ui.painter().rect_filled(Rect::from_min_size(pos2(x0 + 120.0, y - 4.0), vec2(58.0, 13.0)), cr(1.0), c);
+            }
+            y += lh;
+        }
+        y += 14.0 * s;
+        if bloc == 1 && (grand || n % 3 == 1) {
+            // schéma : poêle, conduit, sortie de toit
+            let sch = Rect::from_min_size(pos2(x0, y), vec2((x1 - x0) * 0.7, 150.0 * s));
+            let st = Stroke::new((1.5 * s).max(0.6), encre);
+            let poele = Rect::from_min_size(pos2(sch.left() + 20.0 * s, sch.bottom() - 70.0 * s), vec2(60.0 * s, 70.0 * s));
+            ui.painter().rect_stroke(poele, cr(0.0), st, StrokeKind::Inside);
+            let cx = poele.center().x;
+            ui.painter().line(vec![pos2(cx, poele.top()), pos2(cx, sch.top() + 40.0 * s), pos2(sch.right() - 30.0 * s, sch.top() + 40.0 * s), pos2(sch.right() - 30.0 * s, sch.top())], st);
+            ui.painter().hline(sch.left()..=sch.right(), sch.bottom(), st);
+            if grand {
+                texte(ui, pos2(sch.right() - 22.0 * s, sch.top() + 10.0 * s), Align2::LEFT_TOP, "≥ 1,5 m", mono(11.0), encre);
+                texte(ui, pos2(poele.right() + 8.0, poele.center().y), Align2::LEFT_CENTER, "Ø 80 mm", mono(11.0), encre);
+            }
+            y = sch.bottom() + 24.0 * s;
+        }
+    }
+    if grand {
+        texte(ui, pos2(r.center().x, r.bottom() - 28.0), Align2::CENTER_CENTER, &n.to_string(), f(11.0), gris);
+    }
+}
+
+fn a_document(ui: &mut Ui, e: &mut Etat) {
+    let p = *e.hab.palette();
+    let inv = e.hab.verre_invisible();
+    let ec = ui.max_rect();
+    let (x0, x1) = (ec.left() + 56.0, ec.right() - 56.0);
+    let (doux, acc) = (p.muted, p.accent);
+    a_entete(ui, &p, x0, ec.top(), "Poêle", "notice", 66.0, &["PDF", "12 pages", "A4", "1,8 Mo"]);
+    a_icones(ui, &p, inv, x1, ec.top() + 40.0);
+    let docs = [("garantie.pdf", "3 p."), ("notice.pdf", "12 p."), ("plan-salon.pdf", "1 p."), ("facture-pose.pdf", "2 p."), ("entretien.pdf", "5 p.")];
+    a_liste(ui, &p, x1 - 190.0, x1, ec.top() + 104.0, "2 / 5", &docs, 1);
+
+    // la page lue, pleine hauteur, décentrée vers la droite
+    let ph = ec.height() - 48.0;
+    let pg = Rect::from_min_size(pos2(ec.left() + 470.0, ec.top() + 24.0), vec2(ph / 1.414, ph));
+    let surligne = acc.gamma_multiply(0.45);
+    page_pdf(ui, pg, 4, true, Some(surligne));
+
+    // recherche en cours (Ctrl+F)
+    let ys = ec.top() + 196.0;
+    icone(ui, pos2(x0 + 7.0, ys + 8.0), 15.0, Icon::Search, doux);
+    texte(ui, pos2(x0 + 24.0, ys), Align2::LEFT_TOP, "conduit", fb(14.0), p.text);
+    texte(ui, pos2(x0 + 300.0, ys + 1.0), Align2::RIGHT_TOP, "3 / 7", mono(13.0), acc);
+
+    // bande des pages : 12 pages, 6 × 2 ; les pages où le mot apparaît sont marquées
+    let (pw, phm, g) = (40.0, 56.0, 12.0);
+    let trouvees = [2u32, 4, 7];
+    for i in 0..12u32 {
+        let (cx, cy) = (i % 6, i / 6);
+        let r = Rect::from_min_size(pos2(x0 + cx as f32 * (pw + g), ys + 44.0 + cy as f32 * (phm + 26.0)), vec2(pw, phm));
+        page_pdf(ui, r, i + 1, false, None);
+        if i + 1 == 4 {
+            ui.painter().rect_stroke(r.expand(4.0), cr(4.0), Stroke::new(2.0, acc), StrokeKind::Inside);
+        }
+        if trouvees.contains(&(i + 1)) {
+            ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), r.bottom() + 6.0), vec2(pw, 2.5)), cr(0.0), acc);
+        }
+        let _ = ui.interact(r, Id::new(("pg", i)), Sense::click()).on_hover_text(format!("Page {}", i + 1));
+    }
+
+    // bas à gauche : compteur de pages d'affiche, navigation ; bas à droite : conversion
+    let cpt = a_compteur(ui, &p, x0, ec.top() + 748.0, "4", 120.0, "/ 12");
+    let ym = cpt.top() - 26.0;
+    let x = a_rangee(ui, &p, inv, x0, ym, &[
+        ("prec", Icon::ArrowLeft, "Page précédente (←)", 0),
+        ("suiv", Icon::ArrowRight, "Page suivante (→)", 0),
+        ("", Icon::Dot, "", 9),
+        ("cherche", Icon::Search, "Rechercher (Ctrl+F)", 2),
+        ("copie", Icon::Copy, "Copier le texte de la page", 0),
+    ]);
+    btn(ui, "zoom", Rect::from_min_size(pos2(x + 8.0, ym - 16.0), vec2(64.0, 32.0)), Genre::Secondaire, EB::default(), inv, "100 %", None, "Zoom (+ / −)", &p);
+    let ymb = ec.bottom() - 56.0;
+    let rx = Rect::from_min_size(pos2(x1 - 128.0, ymb - 18.0), vec2(128.0, 36.0));
+    btn(ui, "convertir", rx, Genre::Principal, EB::default(), inv, "Convertir", Some(Icon::Convert), "Convertir (à côté de l'original)", &p);
+    let rf = Rect::from_min_size(pos2(rx.left() - 72.0, ymb - 18.0), vec2(64.0, 36.0));
+    btn(ui, "format", rf, Genre::Secondaire, EB::default(), inv, "TXT", None, "Format : PNG, JPG, WEBP (une image par page), TXT, HTML", &p);
 }
