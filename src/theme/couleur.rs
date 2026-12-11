@@ -47,7 +47,12 @@ pub fn opacite_min(fond: f32, teinte: Color32, texte: Color32, cible: f32) -> f3
         let m = |t: u8| (g * (1.0 - a) + t as f32 * a).round().clamp(0.0, 255.0) as u8;
         luminance(Color32::from_rgb(m(teinte.r()), m(teinte.g()), m(teinte.b())))
     };
-    let ok = |a: f32| contraste_lum(mix(a), lx) >= cible;
+    // le fond doit rester du côté de la teinte (un texte sombre n'est pas « lisible » sur du noir)
+    let clair = luminance(teinte) > lx;
+    let ok = |a: f32| {
+        let l = mix(a);
+        (if clair { l > lx } else { l < lx }) && contraste_lum(l, lx) >= cible
+    };
     if ok(0.0) {
         return 0.0;
     }

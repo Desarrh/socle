@@ -41,7 +41,7 @@ struct Maquette {
 }
 
 fn image(p: PathBuf, flou: f32, voile: f32, verre: f32, ancre: [f32; 2]) -> Fond {
-    Fond { source: Source::Image { chemin: p }, flou, voile, verre, cadrage: Cadrage::Remplir, ancre }
+    Fond { source: Source::Image { chemin: p }, flou, voile, verre, exact: false, cadrage: Cadrage::Remplir, ancre }
 }
 
 // ---------------------------------------------------------------------------------------------

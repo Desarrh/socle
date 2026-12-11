@@ -117,6 +117,8 @@ pub struct Habillage {
     visuels_image: Option<bool>,
     /// Dossier du cache des fonds : `%LOCALAPPDATA%\<cache>\fonds` (l'`id` de l'identité).
     cache: String,
+    /// Calques fournis par l'appli (capture d'écran floutée…) : ils remplacent le fond réglé.
+    impose: bool,
 }
 
 fn id_zones() -> Id {
@@ -152,6 +154,7 @@ impl Habillage {
             modifie: false,
             visuels_image: None,
             cache: identite.id.to_string(),
+            impose: false,
         };
         h.sombre = h.theme_voulu(ctx);
         h.pal = h.palette_base();
@@ -216,12 +219,24 @@ impl Habillage {
 
     /// Un fond d'image est affiché (les panneaux sont alors en verre).
     pub fn avec_image(&self) -> bool {
-        self.calques.is_some() && !self.fond_actif().source.est_uni()
+        self.calques.is_some() && (self.impose || !self.fond_actif().source.est_uni())
     }
 
     /// Calques affichés (pour une appli qui dessine elle-même sur le fond).
     pub fn calques(&self) -> Option<&Calques> {
         self.calques.as_deref()
+    }
+
+    /// Opacité du verre calculée pour la lisibilité (point de départ du curseur quand
+    /// l'utilisateur prend la main).
+    fn opacite_auto(&self) -> Option<f32> {
+        self.calques.as_ref().map(|c| c.voile_min.max(self.fond_actif().verre).clamp(0.0, 1.0))
+    }
+
+    /// Le texte reste lisible sur le verre (faux seulement si l'utilisateur a imposé une
+    /// opacité trop faible).
+    pub fn verre_lisible(&self) -> bool {
+        self.calques.as_ref().is_none_or(|c| c.verre_lisible)
     }
 
     /// Dernière erreur de chargement du fond (image illisible, dossier vide…).
@@ -293,10 +308,25 @@ impl Habillage {
         self.set_fond(ctx, f);
     }
 
-    fn teintes(&self) -> Teintes {
+    /// Fond fourni par l'appli (ex. capture de l'écran derrière la fenêtre, préparée avec
+    /// [`fond::preparer`] et [`teintes`](Self::teintes)) ; `None` rend le fond réglé.
+    pub fn imposer_calques(&mut self, ctx: &Context, c: Option<Calques>) {
+        self.impose = c.is_some();
+        if let Some((_, c)) = self.en_cours.take() {
+            c.cancel();
+        }
+        self.calques = c.map(Arc::new);
+        self.demande_calques = None;
+        self.appliquer(ctx);
+        ctx.request_repaint();
+    }
+
+    /// Couleurs que la préparation d'un fond doit utiliser pour ce thème et cette appli.
+    pub fn teintes(&self) -> Teintes {
         let p = self.palette_base();
         // le texte le moins contrasté (muted) sert de critère : tout le texte reste lisible
-        Teintes { fond: p.bg, verre: p.surface, texte: p.muted }
+        let verre = self.identite.perso.verre.map_or(p.surface, |(s, c)| if self.sombre { s } else { c });
+        Teintes { fond: p.bg, verre, texte: p.muted }
     }
 
     /// Recalcule la palette et les visuels egui (accent, surfaces translucides sur image).
@@ -313,7 +343,8 @@ impl Habillage {
         p.on_accent = if couleur::contraste(Color32::WHITE, accent) >= couleur::contraste(hex_noir(), accent) { Color32::WHITE } else { hex_noir() };
         p.sel_bg = super::blend(base.surface, accent, if self.sombre { 0.30 } else { 0.22 });
         if image {
-            let a = self.calques.as_ref().map_or(0.6, |c| c.voile_min).max(0.55);
+            let f = self.fond_actif();
+            let a = if f.exact { f.verre.clamp(0.0, 1.0) } else { self.calques.as_ref().map_or(0.6, |c| c.voile_min).max(0.55) };
             // surfaces translucides : un panneau qui n'est pas en verre reste lisible
             p.bg = Color32::TRANSPARENT;
             p.surface = base.surface.gamma_multiply(a);
@@ -348,7 +379,7 @@ impl Habillage {
         if voulu != self.sombre {
             self.set_sombre(ctx, voulu);
         }
-        let pret = self.retour.lock().ok().and_then(|mut r| r.take());
+        let pret = self.retour.lock().ok().and_then(|mut r| r.take()).filter(|_| !self.impose);
         if let Some((dem, res)) = pret {
             if self.en_cours.as_ref().is_some_and(|(d, _)| *d == dem) {
                 self.en_cours = None;
@@ -410,6 +441,13 @@ impl Habillage {
     /// Remplit le tampon de rendu (`w × h`, `0x00RRGGBB`) avant le rendu d'egui : fond d'image
     /// et verre, ou couleur unie. Lance la préparation d'un fond quand il le faut.
     pub fn composer(&mut self, ctx: &Context, buf: &mut [u32], w: usize, h: usize) {
+        if self.impose {
+            if let Some(c) = &self.calques {
+                let zones = zones(ctx);
+                fond::copier(c, buf, w, h, &zones);
+                return;
+            }
+        }
         let fond = self.fond_actif();
         if fond.source.est_uni() {
             if self.calques.is_some() {
@@ -422,16 +460,7 @@ impl Habillage {
         }
         self.demander(ctx, fond, w as u32, h as u32);
         match &self.calques {
-            Some(c) => {
-                let ppp = ctx.pixels_per_point();
-                let zones: Vec<Zone> = ctx
-                    .data(|d| d.get_temp::<Vec<(Rect, f32)>>(id_zones()))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(r, a)| Zone { x0: (r.min.x * ppp).round() as i32, y0: (r.min.y * ppp).round() as i32, x1: (r.max.x * ppp).round() as i32, y1: (r.max.y * ppp).round() as i32, r: (a * ppp).round() as i32 })
-                    .collect();
-                fond::copier(c, buf, w, h, &zones);
-            }
+            Some(c) => fond::copier(c, buf, w, h, &zones(ctx)),
             None => buf.fill(self.palette_base().clear_u32()),
         }
     }
@@ -529,7 +558,11 @@ impl Habillage {
         let g = tr!("Apparence");
         let diapo = matches!(self.fond_actif().source, Source::Dossier { .. });
         vec![
-            Command::new("apparence.ouvrir", tr!("Apparence : fond, flou, accent…")).group(g).icon(Icon::Image),
+            Command::new("apparence.ouvrir", tr!("Apparence")).group(g).icon(Icon::Image),
+            Command::new("apparence.verre.moins", tr!("Verre : plus transparent")).group(g).icon(Icon::Eye),
+            Command::new("apparence.verre.plus", tr!("Verre : plus opaque")).group(g).icon(Icon::Panel),
+            Command::new("apparence.verre.zero", tr!("Verre : transparent (0 %)")).group(g).icon(Icon::Eye),
+            Command::new("apparence.verre.auto", tr!("Verre : automatique")).group(g).icon(Icon::Refresh),
             Command::new("apparence.suivant", tr!("Fond suivant")).group(g).icon(Icon::Next).enabled(diapo),
             Command::new("apparence.windows", tr!("Fond : fond d'écran Windows")).group(g).icon(Icon::Image),
             Command::new("apparence.spotlight", tr!("Fond : Windows Spotlight")).group(g).icon(Icon::Sun),
@@ -560,6 +593,22 @@ impl Habillage {
             }
             "apparence.uni" => {
                 f.source = Source::Uni;
+                self.set_fond(ctx, f);
+            }
+            "apparence.verre.moins" | "apparence.verre.plus" | "apparence.verre.zero" => {
+                let actuel = if f.exact { f.verre } else { self.opacite_auto().unwrap_or(f.verre) };
+                f.verre = match id {
+                    "apparence.verre.moins" => (actuel - 0.1).max(0.0),
+                    "apparence.verre.plus" => (actuel + 0.1).min(1.0),
+                    _ => 0.0,
+                };
+                f.verre = (f.verre * 100.0).round() / 100.0;
+                f.exact = true;
+                self.set_fond(ctx, f);
+            }
+            "apparence.verre.auto" => {
+                f.exact = false;
+                f.verre = (self.identite.perso.fond)().verre;
                 self.set_fond(ctx, f);
             }
             "apparence.theme.sombre" => self.set_mode_theme(ctx, ModeTheme::Sombre),
@@ -652,7 +701,6 @@ impl Habillage {
                         ui.add(egui::DragValue::new(minutes).range(1..=1440).suffix(" min"));
                     });
                 }
-                ui.label(egui::RichText::new(tr!("Glisser une image ou un dossier sur la fenêtre pour l'utiliser.")).color(p.muted).size(super::taille::META));
                 if let Some(e) = &self.erreur {
                     ui.colored_label(p.del, e);
                 }
@@ -670,8 +718,26 @@ impl Habillage {
                 ui.label(tr!("Assombrir"));
                 ui.add(egui::Slider::new(&mut f.voile, 0.0..=0.9).show_value(false));
                 ui.end_row();
-                ui.label(tr!("Verre"));
-                ui.add(egui::Slider::new(&mut f.verre, 0.0..=1.0).show_value(false));
+                ui.label(tr!("Opacité"));
+                ui.horizontal(|ui| {
+                    // automatique : le curseur montre l'opacité réellement obtenue
+                    let mut v = if f.exact { f.verre } else { self.opacite_auto().unwrap_or(f.verre) };
+                    if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0} %", x * 100.0))).changed() {
+                        (f.verre, f.exact) = (v, true);
+                    }
+                    if f.exact {
+                        let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+                        crate::icons::paint(ui.painter(), r.shrink(3.0), Icon::Refresh, if resp.hovered() { p.text } else { p.muted });
+                        if resp.on_hover_text(tr!("Automatique")).clicked() {
+                            (f.verre, f.exact) = ((self.identite.perso.fond)().verre, false);
+                        }
+                        if !self.verre_lisible() {
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                            crate::icons::paint(ui.painter(), r, Icon::Warning, p.live);
+                            resp.on_hover_text(tr!("Texte peu lisible"));
+                        }
+                    }
+                });
                 ui.end_row();
                 ui.label(tr!("Cadrage"));
                 let mut c = (f.cadrage == fond::Cadrage::Ajuster) as usize;
@@ -755,10 +821,9 @@ impl Habillage {
         ui.add_space(14.0);
         ui.label(egui::RichText::new(tr!("Mouvement")).size(super::taille::TITRE).strong());
         ui.add_space(4.0);
-        ui.checkbox(&mut self.apparence.animations, tr!("Micro-animations (survol, transitions de 150 ms)"));
-        if anim::windows_reduit() {
-            ui.label(egui::RichText::new(tr!("Windows demande moins d'animations : elles restent coupées.")).color(p.muted).size(super::taille::META));
-        }
+        ui.add_enabled_ui(!anim::windows_reduit(), |ui| ui.checkbox(&mut self.apparence.animations, tr!("Animations")))
+            .response
+            .on_disabled_hover_text(tr!("Coupées par Windows"));
 
         let change = self.apparence != avant;
         if change {
@@ -794,6 +859,16 @@ impl Habillage {
             ui.painter().rect_stroke(r, rad, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
         }
     }
+}
+
+/// Zones de verre déclarées cette image, en pixels physiques.
+fn zones(ctx: &Context) -> Vec<Zone> {
+    let ppp = ctx.pixels_per_point();
+    ctx.data(|d| d.get_temp::<Vec<(Rect, f32)>>(id_zones()))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(r, a)| Zone { x0: (r.min.x * ppp).round() as i32, y0: (r.min.y * ppp).round() as i32, x1: (r.max.x * ppp).round() as i32, y1: (r.max.y * ppp).round() as i32, r: (a * ppp).round() as i32 })
+        .collect()
 }
 
 fn hex_noir() -> Color32 {
@@ -850,6 +925,33 @@ mod tests {
         assert!(!h.sombre(), "le choix tient d'une image à l'autre");
         let m = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence { theme: Some(ModeTheme::Sombre), ..Apparence::default() }, false);
         assert!(m.sombre());
+    }
+
+    #[test]
+    fn calques_imposes_puis_rendus() {
+        let ctx = Context::default();
+        let mut h = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence::default(), true);
+        let img = image::RgbaImage::from_pixel(64, 32, image::Rgba([200, 30, 30, 255]));
+        let c = fond::preparer(&img, 10, 10, &Fond::default(), h.teintes());
+        h.imposer_calques(&ctx, Some(c));
+        assert!(h.avec_image(), "fond uni réglé, mais calques imposés : panneaux en verre");
+        let mut buf = vec![0u32; 100];
+        h.composer(&ctx, &mut buf, 10, 10);
+        assert!(h.en_cours.is_none() && buf[0] != h.palette_base().clear_u32());
+        h.imposer_calques(&ctx, None);
+        assert!(!h.avec_image());
+    }
+
+    #[test]
+    fn verre_impose_par_commande() {
+        let ctx = Context::default();
+        let mut h = Habillage::new(&ctx, super::super::identite::EXPLORATEUR, Apparence::default(), true);
+        h.executer(&ctx, "apparence.verre.zero");
+        assert!(h.fond_actif().exact && h.fond_actif().verre == 0.0);
+        h.executer(&ctx, "apparence.verre.plus");
+        assert!((h.fond_actif().verre - 0.1).abs() < 1e-6);
+        h.executer(&ctx, "apparence.verre.auto");
+        assert!(!h.fond_actif().exact);
     }
 
     #[test]

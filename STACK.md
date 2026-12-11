@@ -1,6 +1,6 @@
 # Socle — stack technique (document de référence)
 
-Bibliothèque Rust commune aux applis egui de Desarrh : `explorateur`, `lecteur-universel`, `vigie` et `tube`. Version 0.2.1. Dépôt public : https://github.com/Desarrh/socle. Guide d'adoption par app : [MIGRATION.md](MIGRATION.md).
+Bibliothèque Rust commune aux applis egui de Desarrh : `explorateur`, `lecteur-universel`, `vigie` et `tube`. Version 0.2.2. Dépôt public : https://github.com/Desarrh/socle. Guide d'adoption par app : [MIGRATION.md](MIGRATION.md).
 
 **Vocabulaire du document**
 - **Tube** (majuscule) désigne l'app de lecture YouTube. Le canal Windows qui relie deux instances d'une même app est appelé **tube nommé** (*named pipe*).
@@ -249,6 +249,7 @@ Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Window
   - **mémoire** : le verre, et la base quand elle est floue, sont gardés à demi-résolution : ~7 Mo à 2560×1440 (~18 Mo si la base est nette), au lieu de ~29 Mo ;
   - **contraste vérifié** : l'opacité du verre garantit un contraste ≥ 4,5 (WCAG AA) au texte secondaire, mesuré au 99,5ᵉ centile le plus défavorable de l'image réelle (tests sur fond blanc, noir, ciel clair) ; l'accent tiré de l'image est rendu lisible (contraste ≥ 3) ;
   - **thème** Sombre / Clair / Comme Windows (v0.2.1), suivi en direct de Windows en mode Auto, thème de départ par identité ;
+  - **transparence choisie** jusqu'à 0 % (`Fond::exact`, avertissement si le texte devient peu lisible), **verre clair translucide** (contraste 3 visé pour le texte secondaire en clair), **teinte du verre par appli**, **calques imposés** par l'appli (capture floutée) — v0.2.2 ;
   - onglet **Apparence** commun (`reglages`), commandes Ctrl+K (`commandes`, `executer`), glisser-déposer d'une image ou d'un dossier (`gerer_depot`, `depot`), fond propre à une vue, réglages `Apparence` relus depuis un fichier vide ou ancien.
 - **Utilitaires** :
   - réglages : `.tmp` unique par écriture, `sync_all` avant le renommage, fichier abîmé gardé en `.bad`, enregistrement différé `Saver` avec `flush` à la fermeture et erreurs remontées (`take_error`) ;

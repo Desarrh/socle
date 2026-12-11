@@ -346,6 +346,16 @@ renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
 - `Personnalite::neutre` et `Habillage::palette_base()` : gris neutres au lieu de crème / bleu nuit (verre d'outil façon acrylique ; le Lanceur). Utiliser `palette_base()` à la place de `theme::palette(dark)` partout où l'appli lit la palette de base.
 - Maquettes : `examples/commun/maquettes.rs` (composants + boucle de capture), une maquette par appli dans `examples/maquettes_<appli>.rs`, capturée en sombre et en clair.
 
+## 13. Changements de la v0.2.2 : transparence choisie, clair translucide, teinte par appli
+
+- `Fond::exact` (`#[serde(default)]`, faux) : l'opacité `Fond::verre` est alors tenue telle quelle, jusqu'à 0 % (« pour bien voir le fond d'écran ») ; la lisibilité est seulement mesurée : `Calques::verre_lisible`, `Habillage::verre_lisible()`. Les surfaces translucides de la palette (`surface`, `side`, `chrome`) suivent la même opacité. Un struct literal `Fond { … }` doit ajouter `exact: false` (ou `..Fond::default()`).
+- Onglet Apparence : curseur « Opacité » en % (part de l'opacité réellement obtenue ; le bouger passe en opacité choisie ; bouton ↻ « Automatique » ; icône ⚠ « Texte peu lisible »). Ctrl+K : `apparence.verre.moins / plus / zero / auto`.
+- Thème clair : le contraste visé pour le texte secondaire (`muted`) est 3 au lieu de 4,5 (`fond::cible`) ; le texte principal reste au-dessus de 6. Le verre clair laisse voir l'image au lieu de devenir opaque sur un fond sombre.
+- `Personnalite::verre: Option<(Color32, Color32)>` : teinte du verre (sombre, clair) propre à l'appli (Mémoire : brun chaud). Struct literal : ajouter `verre: None`.
+- `Habillage::imposer_calques(ctx, Some(calques))` : fond fourni par l'appli (capture d'écran floutée derrière la fenêtre…), préparé avec `fond::preparer(&img, w, h, &fond, hab.teintes())` ; `None` rend le fond réglé. `Habillage::teintes()` est public.
+- Libellés raccourcis : « Apparence » (Ctrl+K), « Animations » ; ligne d'aide du glisser-déposer retirée (l'invite apparaît au survol).
+- Cache des fonds : clé v4 (les anciens fichiers sont ignorés puis élagués).
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.

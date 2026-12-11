@@ -57,8 +57,12 @@ pub struct Fond {
     pub flou: f32,
     /// Voile vers la couleur de fond du thème, 0 à 1.
     pub voile: f32,
-    /// Opacité minimale du verre, 0 à 1 ; le contraste du texte l'augmente si besoin.
+    /// Opacité du verre, 0 à 1 : minimale (le contraste du texte l'augmente si besoin), ou
+    /// exacte si [`exact`](Self::exact).
     pub verre: f32,
+    /// Opacité choisie par l'utilisateur, tenue telle quelle même si le texte devient peu
+    /// lisible (jusqu'à 0 % pour voir le fond) ; [`Calques::verre_lisible`] le signale.
+    pub exact: bool,
     pub cadrage: Cadrage,
     /// Point focal (0..1, 0..1) : ce qui reste visible quand l'image est rognée.
     pub ancre: [f32; 2],
@@ -66,7 +70,7 @@ pub struct Fond {
 
 impl Default for Fond {
     fn default() -> Self {
-        Fond { source: Source::Uni, flou: 0.3, voile: 0.25, verre: 0.45, cadrage: Cadrage::Remplir, ancre: [0.5, 0.4] }
+        Fond { source: Source::Uni, flou: 0.3, voile: 0.25, verre: 0.45, exact: false, cadrage: Cadrage::Remplir, ancre: [0.5, 0.4] }
     }
 }
 
@@ -89,6 +93,8 @@ pub struct Calques {
     pub accent: Option<Color32>,
     /// Le texte du thème reste lisible directement sur la base (contraste ≥ 4,5 au pire endroit).
     pub texte_lisible_sur_base: bool,
+    /// Le texte reste lisible sur le verre (faux seulement si l'opacité est imposée).
+    pub verre_lisible: bool,
     /// Opacité minimale d'une surface du thème posée sur la base pour que le texte y reste
     /// lisible (panneaux qui ne sont pas en verre).
     pub voile_min: f32,
@@ -374,6 +380,19 @@ fn vers_u32(img: &RgbaImage) -> Vec<u32> {
     img.pixels().map(|p| pack(p[0] as u32, p[1] as u32, p[2] as u32)).collect()
 }
 
+/// Contraste visé pour le texte secondaire (`muted`) : 4,5 en thème sombre ; 3 en thème clair,
+/// où le texte principal dépasse alors largement 4,5 — le verre clair laisse ainsi voir l'image
+/// au lieu de devenir opaque sur un fond sombre.
+pub fn cible(texte_clair: bool) -> f32 {
+    if texte_clair { couleur::CONTRASTE_TEXTE } else { 3.0 }
+}
+
+/// Texte de luminance `lt` lisible sur un fond de luminance `lf` : contraste atteint **et**
+/// fond du bon côté (plus sombre qu'un texte clair, plus clair qu'un texte sombre).
+fn lisible(lf: f32, lt: f32, texte_clair: bool, cible: f32) -> bool {
+    (if texte_clair { lf < lt } else { lf > lt }) && couleur::contraste_lum(lf, lt) >= cible
+}
+
 /// Prépare les calques pour une fenêtre de `w × h` pixels. Pur (testé), sans E/S.
 pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Calques {
     let (w, h) = (w.max(1), h.max(1));
@@ -430,26 +449,35 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
     teinter(&mut petit, t.fond, fond.voile);
     // texte plus clair que la teinte : le pire endroit est le plus clair (et inversement)
     let clair = couleur::luminance(t.texte) > couleur::luminance(t.verre);
-    let pire = centile(&petit, if clair { 0.97 } else { 0.03 });
-    let mut a = couleur::opacite_min(pire, t.verre, t.texte, couleur::CONTRASTE_TEXTE).max(fond.verre.clamp(0.0, 1.0));
-    // contrôle sur le résultat réel (couleurs du fond, arrondis) : on renforce s'il le faut
+    let cible = cible(clair);
     let lt = couleur::luminance(t.texte);
-    let brut = petit.clone();
-    loop {
-        teinter(&mut petit, t.verre, a);
-        let pire = centile(&petit, if clair { 0.995 } else { 0.005 });
-        if a >= 1.0 || couleur::contraste_lum(pire, lt) >= couleur::CONTRASTE_TEXTE {
-            break;
+    let verre_lisible;
+    if fond.exact {
+        // choix de l'utilisateur : tenu tel quel, la lisibilité est seulement mesurée
+        teinter(&mut petit, t.verre, fond.verre.clamp(0.0, 1.0));
+        verre_lisible = lisible(centile(&petit, if clair { 0.995 } else { 0.005 }), lt, clair, cible - 0.05);
+    } else {
+        let pire = centile(&petit, if clair { 0.97 } else { 0.03 });
+        let mut a = couleur::opacite_min(pire, t.verre, t.texte, cible).max(fond.verre.clamp(0.0, 1.0));
+        // contrôle sur le résultat réel (couleurs du fond, arrondis) : on renforce s'il le faut
+        let brut = petit.clone();
+        loop {
+            teinter(&mut petit, t.verre, a);
+            let pire = centile(&petit, if clair { 0.995 } else { 0.005 });
+            if a >= 1.0 || lisible(pire, lt, clair, cible) {
+                break;
+            }
+            a = (a + 0.04).min(1.0);
+            petit.copy_from_slice(&brut);
         }
-        a = (a + 0.04).min(1.0);
-        petit.copy_from_slice(&brut);
+        verre_lisible = true;
     }
     let verre = agrandir(&petit, sw as usize, sh as usize, hw as usize, hh as usize);
 
     let pire_base = centile(&base, if clair { 0.97 } else { 0.03 });
-    let texte_lisible_sur_base = couleur::contraste_lum(pire_base, couleur::luminance(t.texte)) >= couleur::CONTRASTE_TEXTE;
-    let voile_min = couleur::opacite_min(pire_base, t.verre, t.texte, couleur::CONTRASTE_TEXTE);
-    Calques { w, h, base, bw, bh, verre, vw: hw, vh: hh, accent, texte_lisible_sur_base, voile_min, chemin: None }
+    let texte_lisible_sur_base = lisible(pire_base, lt, clair, cible);
+    let voile_min = couleur::opacite_min(pire_base, t.verre, t.texte, cible);
+    Calques { w, h, base, bw, bh, verre, vw: hw, vh: hh, accent, texte_lisible_sur_base, verre_lisible, voile_min, chemin: None }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -458,7 +486,7 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
 
 /// Clé de cache : image (chemin, taille, date), taille de fenêtre, réglages, couleurs.
 pub(crate) fn cle(chemin: &Path, w: u32, h: u32, fond: &Fond, t: Teintes) -> u64 {
-    let mut s = format!("v3|{}|{w}x{h}|{:?}|{:?}|{:?}|{:?}", chemin.display(), fond.flou, fond.voile, fond.verre, fond.cadrage);
+    let mut s = format!("v4|{}|{w}x{h}|{:?}|{:?}|{:?}|{:?}|{}", chemin.display(), fond.flou, fond.voile, fond.verre, fond.cadrage, fond.exact);
     s.push_str(&format!("|{:?}|{:?}|{:?}|{:?}", fond.ancre, t.fond, t.verre, t.texte));
     if let Ok(m) = std::fs::metadata(chemin) {
         s.push_str(&format!("|{}|{:?}", m.len(), m.modified().ok()));
@@ -490,11 +518,14 @@ fn ecrire_qoi(f: &Path, w: u32, h: u32, px: &[u32]) -> bool {
 
 /// Lit des calques en cache (`<clé>.b.qoi` pour la base, `<clé>.v.qoi` pour le verre).
 pub(crate) fn lire_cache(app: &str, cle: u64, w: u32, h: u32, t: Teintes) -> Option<Calques> {
+    // (verre_lisible relu sur le calque de verre lui-même)
     let (bw, bh, base) = lire_qoi(&chemin_cache(app, cle, "b"))?;
     let (vw, vh, verre) = lire_qoi(&chemin_cache(app, cle, "v"))?;
     let accent = couleur::dominante(&base, 61).map(|c| couleur::accent_lisible(c, t.verre));
     let clair = couleur::luminance(t.texte) > couleur::luminance(t.verre);
     let pire = centile(&base, if clair { 0.97 } else { 0.03 });
+    let (cible, lt) = (cible(clair), couleur::luminance(t.texte));
+    let verre_lisible = lisible(centile(&verre, if clair { 0.995 } else { 0.005 }), lt, clair, cible - 0.05);
     Some(Calques {
         w,
         h,
@@ -505,8 +536,9 @@ pub(crate) fn lire_cache(app: &str, cle: u64, w: u32, h: u32, t: Teintes) -> Opt
         vw,
         vh,
         accent,
-        texte_lisible_sur_base: couleur::contraste_lum(pire, couleur::luminance(t.texte)) >= couleur::CONTRASTE_TEXTE,
-        voile_min: couleur::opacite_min(pire, t.verre, t.texte, couleur::CONTRASTE_TEXTE),
+        texte_lisible_sur_base: lisible(pire, lt, clair, cible),
+        verre_lisible,
+        voile_min: couleur::opacite_min(pire, t.verre, t.texte, cible),
         chemin: None,
     })
 }
@@ -696,10 +728,28 @@ mod tests {
     #[test]
     fn verre_lisible_theme_clair() {
         let img = RgbaImage::from_pixel(300, 200, image::Rgba([0, 0, 0, 255]));
-        let t = Teintes { fond: Color32::from_rgb(0xEF, 0xE6, 0xD3), verre: Color32::from_rgb(0xF5, 0xED, 0xDC), texte: Color32::from_rgb(0x2A, 0x26, 0x20) };
+        // texte secondaire du thème clair ; image noire : pire cas
+        let t = Teintes { fond: Color32::from_rgb(0xEF, 0xE6, 0xD3), verre: Color32::from_rgb(0xF5, 0xED, 0xDC), texte: Color32::from_rgb(0x62, 0x58, 0x46) };
         let c = preparer(&img, 300, 200, &Fond { voile: 0.0, verre: 0.0, ..Fond::default() }, t);
         let lt = couleur::luminance(t.texte);
-        assert!(c.verre.iter().all(|&p| couleur::contraste_lum(couleur::luminance_u32(p), lt) >= couleur::CONTRASTE_TEXTE - 0.05));
+        assert!(c.verre.iter().all(|&p| couleur::contraste_lum(couleur::luminance_u32(p), lt) >= 3.0 - 0.05));
+        // texte principal largement lisible, et le verre laisse voir l'image (pas opaque)
+        let principal = couleur::luminance(Color32::from_rgb(0x2A, 0x26, 0x20));
+        let pp = c.verre.iter().map(|&p| couleur::contraste_lum(couleur::luminance_u32(p), principal)).fold(f32::MAX, f32::min);
+        assert!(pp >= 6.0, "texte principal {pp}");
+        assert!(couleur::luminance_u32(c.verre[0]) < couleur::luminance(t.verre) - 0.1, "verre clair translucide");
+    }
+
+    #[test]
+    fn opacite_imposee_tenue_meme_illisible() {
+        let img = RgbaImage::from_pixel(200, 100, image::Rgba([255, 255, 255, 255]));
+        let t = teintes_sombres();
+        let c = preparer(&img, 200, 100, &Fond { voile: 0.0, verre: 0.0, exact: true, ..Fond::default() }, t);
+        assert!(!c.verre_lisible, "0 % sur une image blanche : signalé");
+        assert!(couleur::luminance_u32(c.verre[0]) > 0.9, "0 % : on voit l'image");
+        let d = preparer(&img, 200, 100, &Fond { voile: 0.0, verre: 1.0, exact: true, ..Fond::default() }, t);
+        assert!(d.verre_lisible);
+        assert_eq!(d.verre[0], pack(0x13, 0x22, 0x3A), "100 % : teinte pleine");
     }
 
     #[test]
@@ -727,7 +777,7 @@ mod tests {
 
     #[test]
     fn copie_avec_coins_arrondis() {
-        let c = Calques { w: 40, h: 30, base: vec![1; 1200], bw: 40, bh: 30, verre: vec![2; 300], vw: 20, vh: 15, accent: None, texte_lisible_sur_base: true, voile_min: 0.0, chemin: None };
+        let c = Calques { w: 40, h: 30, base: vec![1; 1200], bw: 40, bh: 30, verre: vec![2; 300], vw: 20, vh: 15, accent: None, texte_lisible_sur_base: true, verre_lisible: true, voile_min: 0.0, chemin: None };
         let mut buf = vec![0u32; 1200];
         copier(&c, &mut buf, 40, 30, &[Zone { x0: 5, y0: 5, x1: 35, y1: 25, r: 6 }]);
         assert_eq!(buf[0], 1);

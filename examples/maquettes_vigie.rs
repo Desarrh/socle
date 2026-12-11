@@ -276,7 +276,7 @@ fn vigie_releve(ui: &mut Ui, e: &mut Etat) {
             break;
         }
         let rr = Rect::from_min_max(pos2(0.0, y), pos2(dx, y + rh));
-        zone(ui, Id::new("va-l").with(i), rr, i == sel, &p, 0.0);
+        zone(ui, Id::unique("va-l").with(i), rr, i == sel, &p, 0.0);
         if i == sel {
             ui.painter().rect_filled(Rect::from_min_max(rr.min, pos2(3.0, rr.bottom())), cr(0.0), p.accent);
         }
@@ -388,7 +388,7 @@ fn vigie_releve(ui: &mut Ui, e: &mut Etat) {
     y = tr.bottom() + 4.0;
     for (i, (t, k)) in [("Suspendre", "Espace"), ("Mettre en veille (vider sa RAM)", ""), ("Ouvrir http://localhost:5173", ""), ("Ouvrir l’emplacement", "Ctrl+E")].iter().enumerate() {
         let r = Rect::from_min_max(pos2(x0, y), pos2(x1, y + 25.0));
-        zone(ui, Id::new("va-a").with(i), r, false, &p, 4.0);
+        zone(ui, Id::unique("va-a").with(i), r, false, &p, 4.0);
         texte(ui, pos2(r.left() + 12.0, r.center().y), Align2::LEFT_CENTER, t, f(12.5), p.text);
         texte(ui, pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, k, f(11.0), p.muted);
         y += 25.0;
@@ -518,7 +518,7 @@ fn vigie_chasse(ui: &mut Ui, e: &mut Etat) {
         y += 26.0;
         for c in items.iter() {
             let rr = Rect::from_min_max(pos2(m.left() + 8.0, y), pos2(m.right() - 8.0, y + 42.0));
-            let resp = zone(ui, Id::new("vb-c").with(k), rr, false, &p, 6.0);
+            let resp = zone(ui, Id::unique("vb-c").with(k), rr, false, &p, 6.0);
             case(ui, pos2(x0 + 7.0, y + 15.0), c.on, &p);
             texte(ui, pos2(x0 + 28.0, y + 15.0), Align2::LEFT_CENTER, c.nom, fb(13.0), p.text);
             let g = socle::ui::trunc(ui, c.raison, f(11.5), p.muted, x1 - 140.0 - (x0 + 28.0));

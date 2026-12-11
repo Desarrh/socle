@@ -25,6 +25,8 @@ pub struct Personnalite {
     pub theme: ModeTheme,
     /// Surfaces en gris neutres (verre d'outil, façon acrylique) au lieu du crème / bleu nuit.
     pub neutre: bool,
+    /// Teinte du verre (sombre, clair) ; `None` = surface du thème.
+    pub verre: Option<(Color32, Color32)>,
 }
 
 /// Identité d'une appli (deux identités sont égales si elles ont le même `id`).
@@ -57,13 +59,13 @@ fn uni() -> Fond {
     Fond::default()
 }
 fn windows_flou() -> Fond {
-    Fond { source: Source::FondWindows, flou: 0.55, voile: 0.3, verre: 0.5, cadrage: Cadrage::Remplir, ancre: [0.5, 0.5] }
+    Fond { source: Source::FondWindows, flou: 0.55, voile: 0.3, verre: 0.5, exact: false, cadrage: Cadrage::Remplir, ancre: [0.5, 0.5] }
 }
 fn windows_acrylique() -> Fond {
-    Fond { source: Source::FondWindows, flou: 0.85, voile: 0.35, verre: 0.55, cadrage: Cadrage::Remplir, ancre: [0.5, 0.5] }
+    Fond { source: Source::FondWindows, flou: 0.85, voile: 0.35, verre: 0.55, exact: false, cadrage: Cadrage::Remplir, ancre: [0.5, 0.5] }
 }
 fn spotlight() -> Fond {
-    Fond { source: Source::Spotlight, flou: 0.25, voile: 0.3, verre: 0.5, cadrage: Cadrage::Remplir, ancre: [0.5, 0.35] }
+    Fond { source: Source::Spotlight, flou: 0.25, voile: 0.3, verre: 0.5, exact: false, cadrage: Cadrage::Remplir, ancre: [0.5, 0.35] }
 }
 
 /// Explorateur : sarcelle, fond d'écran Windows flouté (il prolonge le bureau), lignes serrées.
@@ -73,7 +75,7 @@ pub const EXPLORATEUR: Identite = Identite {
     icone: Icon::Folder,
     accent_sombre: hex(0x3EC6B5),
     accent_clair: hex(0x0F7366),
-    perso: Personnalite { fond: windows_flou, arrondi: 12, ligne: 30.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false },
+    perso: Personnalite { fond: windows_flou, arrondi: 12, ligne: 30.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false, verre: None },
 };
 
 /// Lanceur : rose vif façon Ultimate, acrylique très flou (on voit le bureau derrière).
@@ -83,17 +85,18 @@ pub const LANCEUR: Identite = Identite {
     icone: Icon::Search,
     accent_sombre: hex(0xFF6B9A),
     accent_clair: hex(0xB0285A),
-    perso: Personnalite { fond: windows_acrylique, arrondi: 18, ligne: 48.0, titre_affiche: false, titre: 20.0, theme: ModeTheme::Sombre, neutre: true },
+    perso: Personnalite { fond: windows_acrylique, arrondi: 18, ligne: 48.0, titre_affiche: false, titre: 20.0, theme: ModeTheme::Sombre, neutre: true, verre: None },
 };
 
-/// Mémoire : ambre, fond uni par défaut (on y voit passer des données privées), aperçu large.
+/// Mémoire : ambre, fond uni par défaut (on y voit passer des données privées), aperçu large,
+/// verre brun chaud sous ses cartes brunes.
 pub const MEMOIRE: Identite = Identite {
     id: "Memoire",
     nom: "Mémoire",
     icone: Icon::History,
     accent_sombre: hex(0xF5B83D),
     accent_clair: hex(0x8A5A00),
-    perso: Personnalite { fond: uni, arrondi: 14, ligne: 44.0, titre_affiche: true, titre: 26.0, theme: ModeTheme::Auto, neutre: false },
+    perso: Personnalite { fond: uni, arrondi: 14, ligne: 44.0, titre_affiche: true, titre: 26.0, theme: ModeTheme::Auto, neutre: false, verre: Some((hex(0x1E1914), hex(0xF5EDDC))) },
 };
 
 /// Bilan : vert menthe, chiffres en grand.
@@ -103,7 +106,7 @@ pub const BILAN: Identite = Identite {
     icone: Icon::Chart,
     accent_sombre: hex(0x3EE6A8),
     accent_clair: hex(0x1E7A55),
-    perso: Personnalite { fond: spotlight, arrondi: 18, ligne: 36.0, titre_affiche: true, titre: 34.0, theme: ModeTheme::Auto, neutre: false },
+    perso: Personnalite { fond: spotlight, arrondi: 18, ligne: 36.0, titre_affiche: true, titre: 34.0, theme: ModeTheme::Auto, neutre: false, verre: None },
 };
 
 /// Tâches : corail.
@@ -113,7 +116,7 @@ pub const TACHES: Identite = Identite {
     icone: Icon::Check,
     accent_sombre: hex(0xFF8A65),
     accent_clair: hex(0xB4471F),
-    perso: Personnalite { fond: spotlight, arrondi: 14, ligne: 38.0, titre_affiche: true, titre: 28.0, theme: ModeTheme::Auto, neutre: false },
+    perso: Personnalite { fond: spotlight, arrondi: 14, ligne: 38.0, titre_affiche: true, titre: 28.0, theme: ModeTheme::Auto, neutre: false, verre: None },
 };
 
 /// Lecteur universel : violet, fond noir (l'image ou la vidéo est le fond).
@@ -123,7 +126,7 @@ pub const LECTEUR: Identite = Identite {
     icone: Icon::Play,
     accent_sombre: hex(0xC97CF0),
     accent_clair: hex(0x7A3DA8),
-    perso: Personnalite { fond: uni, arrondi: 12, ligne: 32.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false },
+    perso: Personnalite { fond: uni, arrondi: 12, ligne: 32.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false, verre: None },
 };
 
 /// Tube : rouge.
@@ -133,7 +136,7 @@ pub const TUBE: Identite = Identite {
     icone: Icon::Video,
     accent_sombre: hex(0xFF5A5A),
     accent_clair: hex(0xB3261E),
-    perso: Personnalite { fond: uni, arrondi: 16, ligne: 36.0, titre_affiche: true, titre: 28.0, theme: ModeTheme::Auto, neutre: false },
+    perso: Personnalite { fond: uni, arrondi: 16, ligne: 36.0, titre_affiche: true, titre: 28.0, theme: ModeTheme::Auto, neutre: false, verre: None },
 };
 
 /// Vigie : cyan.
@@ -143,7 +146,7 @@ pub const VIGIE: Identite = Identite {
     icone: Icon::Shield,
     accent_sombre: hex(0x4FD1E8),
     accent_clair: hex(0x13738A),
-    perso: Personnalite { fond: uni, arrondi: 10, ligne: 28.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false },
+    perso: Personnalite { fond: uni, arrondi: 10, ligne: 28.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false, verre: None },
 };
 
 /// Centre : indigo, grandes cartes (c'est un panneau de réglages qu'on survole).
@@ -153,7 +156,7 @@ pub const CENTRE: Identite = Identite {
     icone: Icon::Settings,
     accent_sombre: hex(0x8C9BFF),
     accent_clair: hex(0x3F4FC4),
-    perso: Personnalite { fond: spotlight, arrondi: 20, ligne: 40.0, titre_affiche: true, titre: 30.0, theme: ModeTheme::Auto, neutre: false },
+    perso: Personnalite { fond: spotlight, arrondi: 20, ligne: 40.0, titre_affiche: true, titre: 30.0, theme: ModeTheme::Auto, neutre: false, verre: None },
 };
 
 /// Toutes les identités (démo, tests).
