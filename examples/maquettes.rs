@@ -128,6 +128,33 @@ fn catalogue() -> Vec<Maquette> {
             dessin: centre_bento,
         },
         Maquette {
+            nom: "lecteur-a-cinema",
+            appli: identite::LECTEUR,
+            sombre: true,
+            fond: image(wall("ThemeB", "img26.jpg"), 0.85, 0.12, 0.45, [0.5, 0.5]),
+            accent: ModeAccent::Image,
+            survol: Some(pos2(640.0, 724.0)),
+            dessin: lecteur_cinema,
+        },
+        Maquette {
+            nom: "lecteur-a-cinema-lecture",
+            appli: identite::LECTEUR,
+            sombre: true,
+            fond: image(wall("ThemeB", "img26.jpg"), 0.85, 0.12, 0.45, [0.5, 0.5]),
+            accent: ModeAccent::Image,
+            survol: None,
+            dessin: lecteur_cinema_lecture,
+        },
+        Maquette {
+            nom: "lecteur-b-atelier",
+            appli: identite::LECTEUR,
+            sombre: false,
+            fond: image(wall("ThemeD", "img33.jpg"), 0.3, 0.1, 0.55, [0.5, 0.5]),
+            accent: ModeAccent::Appli,
+            survol: Some(pos2(1030.0, 262.0)),
+            dessin: lecteur_atelier,
+        },
+        Maquette {
             nom: "socle-apparence",
             appli: identite::EXPLORATEUR,
             sombre: true,
@@ -137,6 +164,287 @@ fn catalogue() -> Vec<Maquette> {
             dessin: apparence,
         },
     ]
+}
+
+// ---------------------------------------------------------------------------------------------
+// LECTEUR A — « Cinéma » : le média plein cadre, halo de l'image autour, commandes en verre
+// flottantes qui disparaissent pendant la lecture, « À suivre » = fichiers voisins du dossier
+// ---------------------------------------------------------------------------------------------
+
+fn lecteur_cinema(ui: &mut Ui, e: &mut Etat) {
+    lecteur_cinema_etat(ui, e, true);
+}
+
+fn lecteur_cinema_lecture(ui: &mut Ui, e: &mut Etat) {
+    lecteur_cinema_etat(ui, e, false);
+}
+
+fn lecteur_cinema_etat(ui: &mut Ui, e: &mut Etat, commandes: bool) {
+    let p = *e.hab.palette();
+    let s = ui.max_rect();
+    let blanc = |a: f32| Color32::WHITE.gamma_multiply(a);
+    // l'image de la vidéo, 16:9, centrée ; le fond flou de la même image la prolonge (halo)
+    let fw = s.width() - 120.0;
+    let frame = Rect::from_center_size(s.center() - vec2(0.0, 10.0), vec2(fw, fw * 9.0 / 16.0));
+    ombre(ui, frame, 6.0, 60, 0, Color32::BLACK.gamma_multiply(0.6));
+    match &e.video {
+        Some(t) => {
+            let ta = t.size_vec2().x / t.size_vec2().y;
+            let h = ta / (16.0 / 9.0);
+            let uv = Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0));
+            egui::Image::new((t.id(), frame.size())).uv(uv).corner_radius(cr(6.0)).paint_at(ui, frame);
+        }
+        None => miniature(ui, e, 6, frame, 6.0),
+    }
+    if !commandes {
+        // pendant la lecture : plus rien que l'image, une ligne de progression et ses repères
+        let y = s.bottom() - 3.0;
+        ui.painter().rect_filled(Rect::from_min_max(pos2(s.left(), y), pos2(s.right(), s.bottom())), cr(0.0), blanc(0.12));
+        ui.painter().rect_filled(Rect::from_min_max(pos2(s.left(), y), pos2(s.left() + s.width() * 0.33, s.bottom())), cr(0.0), p.accent);
+        for (k, c) in [(0.18, p.live), (0.41, p.live), (0.52, p.accent), (0.77, p.live)] {
+            ui.painter().rect_filled(Rect::from_center_size(pos2(s.left() + s.width() * k, y + 1.5), vec2(3.0, 3.0)), cr(0.0), c);
+        }
+        texte(ui, pos2(s.right() - 24.0, s.bottom() - 22.0), Align2::RIGHT_CENTER, "04:12 / 12:48", f(12.0), blanc(0.45));
+        return;
+    }
+    // haut gauche : retour + titre
+    let tl = Rect::from_min_size(s.min + vec2(24.0, 22.0), vec2(430.0, 52.0));
+    verre(ui, e, tl, 26.0);
+    ui.painter().circle_filled(pos2(tl.left() + 26.0, tl.center().y), 17.0, p.soft);
+    icone(ui, pos2(tl.left() + 26.0, tl.center().y), 16.0, Icon::ArrowLeft, p.text);
+    texte(ui, pos2(tl.left() + 54.0, tl.center().y - 9.0), Align2::LEFT_CENTER, "tournage-vague-cuivre.mp4", fb(14.5), p.text);
+    texte(ui, pos2(tl.left() + 54.0, tl.center().y + 11.0), Align2::LEFT_CENTER, "1920 × 1080 · H.264 · 60 i/s · Vidéos", f(12.0), p.muted);
+    // haut droite : actions rapides
+    let mut x = s.right() - 24.0;
+    for (ic, tip) in [(Icon::Fullscreen, "F"), (Icon::Subs, "V"), (Icon::Command, "Ctrl K")].iter() {
+        let r = Rect::from_min_size(pos2(x - 52.0, s.top() + 22.0), vec2(52.0, 52.0));
+        verre(ui, e, r, 26.0);
+        icone(ui, r.center() - vec2(0.0, 5.0), 18.0, *ic, p.text);
+        texte(ui, pos2(r.center().x, r.bottom() - 11.0), Align2::CENTER_CENTER, tip, f(9.5), p.muted);
+        x = r.left() - 10.0;
+    }
+    // à droite : à suivre (fichiers voisins du dossier, PgSuiv)
+    let pl = Rect::from_min_size(pos2(s.right() - 24.0 - 270.0, s.top() + 92.0), vec2(270.0, 420.0));
+    verre(ui, e, pl, 20.0);
+    texte(ui, pos2(pl.left() + 18.0, pl.top() + 22.0), Align2::LEFT_CENTER, "À SUIVRE · Vidéos", fb(11.0), p.muted);
+    texte(ui, pos2(pl.right() - 16.0, pl.top() + 22.0), Align2::RIGHT_CENTER, "PgSuiv", f(11.0), p.muted);
+    let items = [("tournage-vague-cuivre.mp4", "12:48", 6usize, true), ("ruban-feu-ralenti.mp4", "03:20", 5, false), ("bulles-macro.mov", "01:05", 7, false), ("lac-timelapse.mp4", "08:42", 1, false), ("dunes-drone.mkv", "21:16", 3, false)];
+    let mut y = pl.top() + 42.0;
+    for (i, (n, d, img, cur)) in items.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(pl.left() + 8.0, y), vec2(pl.width() - 16.0, 70.0));
+        zone(ui, Id::unique("lc-pl").with(i), r, *cur, &p, 12.0);
+        let th = Rect::from_min_size(pos2(r.left() + 8.0, r.top() + 8.0), vec2(96.0, 54.0));
+        miniature(ui, e, *img, th, 8.0);
+        pastille(ui, Rect::from_min_size(pos2(th.right() - 40.0, th.bottom() - 18.0), vec2(36.0, 15.0)), Color32::BLACK.gamma_multiply(0.7), d, f(10.0), Color32::WHITE);
+        if *cur {
+            icone(ui, th.center(), 20.0, Icon::Play, Color32::WHITE);
+        }
+        let g = socle::ui::trunc(ui, n, if *cur { fb(13.0) } else { f(13.0) }, p.text, r.width() - 124.0);
+        ui.painter().galley(pos2(th.right() + 10.0, r.top() + 14.0), g, p.text);
+        texte(ui, pos2(th.right() + 10.0, r.top() + 44.0), Align2::LEFT_CENTER, if *cur { "en cours · 33 %" } else { "à côté dans le dossier" }, f(11.5), if *cur { p.accent } else { p.muted });
+        y += 74.0;
+    }
+    // bas : capsule de commandes
+    let cap = Rect::from_center_size(pos2(s.center().x, s.bottom() - 96.0), vec2(1000.0, 148.0));
+    ombre(ui, cap, 28.0, 40, 12, Color32::BLACK.gamma_multiply(0.45));
+    verre(ui, e, cap, 28.0);
+    texte(ui, pos2(cap.left() + 26.0, cap.top() + 24.0), Align2::LEFT_CENTER, "04:12", fb(15.0), p.text);
+    texte(ui, pos2(cap.left() + 74.0, cap.top() + 24.0), Align2::LEFT_CENTER, "/ 12:48", f(13.0), p.muted);
+    pastille(ui, Rect::from_min_size(pos2(cap.left() + 150.0, cap.top() + 13.0), vec2(250.0, 22.0)), p.accent.gamma_multiply(0.2), "Réplique trouvée : « on y va » · 3 / 7", f(11.5), p.text);
+    texte(ui, pos2(cap.right() - 26.0, cap.top() + 24.0), Align2::RIGHT_CENTER, "Sélection 02:10 → 05:35 · I / O", f(12.0), hex(0xF2B84B));
+    // frise de vignettes
+    let fr = Rect::from_min_size(pos2(cap.left() + 22.0, cap.top() + 42.0), vec2(cap.width() - 44.0, 46.0));
+    let n = 12;
+    let tw = fr.width() / n as f32;
+    for k in 0..n {
+        let r = Rect::from_min_size(pos2(fr.left() + k as f32 * tw, fr.top()), vec2(tw - 2.0, fr.height()));
+        miniature(ui, e, [6, 5, 7, 6, 4, 6, 5, 6, 7, 6, 5, 4][k], r, if k == 0 || k == n - 1 { 8.0 } else { 2.0 });
+    }
+    ui.painter().rect_filled(fr, cr(8.0), Color32::BLACK.gamma_multiply(0.25));
+    let sel = Rect::from_min_max(pos2(fr.left() + fr.width() * 0.17, fr.top() - 2.0), pos2(fr.left() + fr.width() * 0.44, fr.bottom() + 2.0));
+    ui.painter().rect_filled(sel, cr(4.0), hex(0xF2B84B).gamma_multiply(0.18));
+    ui.painter().rect_stroke(sel, cr(4.0), Stroke::new(2.5, hex(0xF2B84B)), StrokeKind::Inside);
+    for xk in [sel.left(), sel.right()] {
+        ui.painter().rect_filled(Rect::from_center_size(pos2(xk, sel.center().y), vec2(8.0, 30.0)), cr(4.0), hex(0xF2B84B));
+    }
+    for (k, c) in [(0.18, p.live), (0.41, p.live), (0.52, hex(0x6FA8FF)), (0.61, hex(0x6FA8FF)), (0.77, p.live)] {
+        let xk = fr.left() + fr.width() * k;
+        ui.painter().circle_filled(pos2(xk, fr.top() - 7.0), 4.0, c);
+    }
+    let ph = fr.left() + fr.width() * 0.33;
+    ui.painter().vline(ph, fr.top() - 4.0..=fr.bottom() + 4.0, Stroke::new(3.0, Color32::WHITE));
+    // transport
+    let ty = cap.bottom() - 30.0;
+    let cx = cap.center().x;
+    for (dx, ic) in [(-128.0, Icon::StepBack), (-72.0, Icon::Back10), (72.0, Icon::Fwd10), (128.0, Icon::Next)] {
+        let r = Rect::from_center_size(pos2(cx + dx, ty), vec2(40.0, 40.0));
+        zone(ui, Id::unique("lc-t").with(dx as i32), r, false, &p, 20.0);
+        icone(ui, r.center(), 20.0, ic, p.text);
+    }
+    let play = Rect::from_center_size(pos2(cx, ty), vec2(52.0, 52.0));
+    ombre(ui, play, 26.0, 20, 2, p.accent.gamma_multiply(0.55));
+    ui.painter().circle_filled(play.center(), 26.0, p.accent);
+    icone(ui, play.center(), 24.0, Icon::Pause, p.on_accent);
+    pastille(ui, Rect::from_center_size(pos2(cap.left() + 52.0, ty), vec2(56.0, 28.0)), p.soft, "1,25×", fb(12.5), p.text);
+    icone(ui, pos2(cap.left() + 108.0, ty), 18.0, Icon::VolumeLevel(2), p.text);
+    curseur(ui, Rect::from_min_size(pos2(cap.left() + 126.0, ty - 3.0), vec2(110.0, 6.0)), 0.7, p.accent, &p);
+    let mut bx = cap.right() - 22.0;
+    for (t, ic, gold) in [("Convertir", Icon::Convert, false), ("Couper", Icon::Scissors, true), ("Capture", Icon::Camera, false)] {
+        let g = galley(ui, t, fb(12.5), if gold { hex(0x2A1C04) } else { p.text });
+        let r = Rect::from_min_size(pos2(bx - g.size().x - 46.0, ty - 16.0), vec2(g.size().x + 46.0, 32.0));
+        ui.painter().rect_filled(r, cr(16.0), if gold { hex(0xF2B84B) } else { p.soft });
+        icone(ui, pos2(r.left() + 18.0, r.center().y), 15.0, ic, if gold { hex(0x2A1C04) } else { p.text });
+        ui.painter().galley(pos2(r.left() + 32.0, r.center().y - g.size().y / 2.0), g, p.text);
+        bx = r.left() - 8.0;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// LECTEUR B — « Atelier » : clair sur fond d'image, voisins du dossier à gauche, le fichier au
+// centre, conversion en un clic à droite (le cœur du lecteur : ouvrir, retoucher, convertir)
+// ---------------------------------------------------------------------------------------------
+
+fn lecteur_atelier(ui: &mut Ui, e: &mut Etat) {
+    let p = *e.hab.palette();
+    let s = ui.max_rect();
+    let m = 14.0;
+    // onglets par type de fichier
+    let mut x = s.left() + m;
+    let onglets = [("jardin.heic", 0x2F7D5Bu32, Icon::Image), ("facture-novembre.pdf", 0xB5462F, Icon::Pdf), ("rapport.docx", 0x2E5E9E, Icon::TextFile), ("ambiance.mp3", 0x7A4FA0, Icon::Audio)];
+    for (i, (n, c, ic)) in onglets.iter().enumerate() {
+        let g = galley(ui, n, if i == 0 { fb(13.0) } else { f(13.0) }, p.text);
+        let r = Rect::from_min_size(pos2(x, s.top() + m), vec2(g.size().x + 74.0, 38.0));
+        if i == 0 {
+            verre(ui, e, r, 19.0);
+            ui.painter().rect_filled(r, cr(19.0), Color32::WHITE.gamma_multiply(0.5));
+        } else {
+            zone(ui, Id::unique("lb-o").with(i), r, false, &p, 19.0);
+        }
+        let sq = Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(22.0, 22.0));
+        ui.painter().rect_filled(sq, cr(6.0), hex(*c));
+        icone(ui, sq.center(), 14.0, *ic, Color32::WHITE);
+        ui.painter().galley(pos2(r.left() + 40.0, r.center().y - g.size().y / 2.0), g, p.text);
+        icone(ui, pos2(r.right() - 16.0, r.center().y), 11.0, Icon::Close, p.muted);
+        x = r.right() + 6.0;
+    }
+    icone(ui, pos2(x + 16.0, s.top() + m + 19.0), 16.0, Icon::Plus, p.text);
+    texte(ui, pos2(s.right() - m - 6.0, s.top() + m + 19.0), Align2::RIGHT_CENTER, "Ctrl+K · F1", f(12.5), p.muted);
+
+    let top = s.top() + m + 50.0;
+    // voisins du dossier
+    let side = Rect::from_min_max(pos2(s.left() + m, top), pos2(s.left() + m + 236.0, s.bottom() - m - 42.0));
+    verre(ui, e, side, 18.0);
+    texte(ui, pos2(side.left() + 18.0, side.top() + 22.0), Align2::LEFT_CENTER, "DOSSIER · Photos du jardin", fb(10.5), p.muted);
+    texte(ui, pos2(side.left() + 18.0, side.top() + 42.0), Align2::LEFT_CENTER, "PgPréc / PgSuiv · 3 sur 12", f(11.5), p.muted);
+    let cw = (side.width() - 36.0) / 2.0;
+    for k in 0..8 {
+        let r = Rect::from_min_size(pos2(side.left() + 14.0 + (k % 2) as f32 * (cw + 8.0), side.top() + 60.0 + (k / 2) as f32 * (cw * 0.75 + 30.0)), vec2(cw, cw * 0.75));
+        let resp = ui.interact(r, Id::unique("lb-v").with(k), Sense::click());
+        let lift = anim::soulever(ui, &resp, 3.0);
+        let r = r.translate(vec2(0.0, lift));
+        miniature(ui, e, [8, 9, 12, 13, 0, 1, 2, 3][k], r, 8.0);
+        if k == 2 {
+            ui.painter().rect_stroke(r.expand(3.0), cr(10.0), Stroke::new(2.5, p.accent), StrokeKind::Inside);
+        }
+        texte(ui, pos2(r.left() + 2.0, r.bottom() + 12.0), Align2::LEFT_CENTER, ["rose.heic", "jade.heic", "jardin.heic", "pivoine.jpg", "lac.jpg", "foret.jpg", "soir.png", "dunes.webp"][k], f(11.5), if k == 2 { p.text } else { p.muted });
+    }
+    // panneau de droite : convertir en un clic
+    let rp = Rect::from_min_max(pos2(s.right() - m - 330.0, top), pos2(s.right() - m, s.bottom() - m - 42.0));
+    verre(ui, e, rp, 18.0);
+    let seg = Rect::from_min_size(pos2(rp.left() + 14.0, rp.top() + 14.0), vec2(rp.width() - 28.0, 34.0));
+    ui.painter().rect_filled(seg, cr(17.0), p.soft);
+    let tw = seg.width() / 3.0;
+    for (i, t) in ["Modifier", "Convertir", "Infos"].iter().enumerate() {
+        let r = Rect::from_min_size(pos2(seg.left() + 3.0 + i as f32 * tw, seg.top() + 3.0), vec2(tw - 6.0, 28.0));
+        if i == 1 {
+            ui.painter().rect_filled(r, cr(14.0), Color32::WHITE.gamma_multiply(0.92));
+        }
+        texte(ui, r.center(), Align2::CENTER_CENTER, t, if i == 1 { fb(13.0) } else { f(13.0) }, if i == 1 { p.text } else { p.muted });
+    }
+    texte(ui, pos2(rp.left() + 18.0, rp.top() + 76.0), Align2::LEFT_CENTER, "Convertir en un clic", fd(19.0), p.text);
+    texte(ui, pos2(rp.left() + 18.0, rp.top() + 100.0), Align2::LEFT_CENTER, "Écrit à côté : jardin (2).png · l'original ne change pas", f(11.5), p.muted);
+    let formats = [("PDF", "A4"), ("PNG", "sans perte"), ("JPG", "léger"), ("WEBP", "web"), ("GIF", ""), ("ICO", "icône"), ("TIFF", ""), ("BMP", ""), ("PDF", "scanné")];
+    let fw = (rp.width() - 28.0 - 16.0) / 3.0;
+    for (i, (fmt, sub)) in formats.iter().enumerate() {
+        let r = Rect::from_min_size(pos2(rp.left() + 14.0 + (i % 3) as f32 * (fw + 8.0), rp.top() + 122.0 + (i / 3) as f32 * 76.0), vec2(fw, 68.0));
+        let resp = ui.interact(r, Id::unique("lb-f").with(i), Sense::click());
+        let lift = anim::soulever(ui, &resp, 3.0);
+        let r = r.translate(vec2(0.0, lift));
+        let h = resp.hovered();
+        if h {
+            ombre(ui, r, 14.0, 14, 4, p.accent.gamma_multiply(0.35));
+        }
+        ui.painter().rect(r, cr(14.0), if h { p.accent } else { Color32::WHITE.gamma_multiply(0.6) }, Stroke::new(1.0, if h { p.accent } else { p.border }), StrokeKind::Inside);
+        texte(ui, pos2(r.center().x, r.center().y - (if sub.is_empty() { 0.0 } else { 8.0 })), Align2::CENTER_CENTER, fmt, fd(18.0), if h { p.on_accent } else { p.text });
+        if !sub.is_empty() {
+            texte(ui, pos2(r.center().x, r.center().y + 15.0), Align2::CENTER_CENTER, sub, f(11.0), if h { p.on_accent } else { p.muted });
+        }
+    }
+    let lot = Rect::from_min_size(pos2(rp.left() + 14.0, rp.top() + 360.0), vec2(rp.width() - 28.0, 64.0));
+    ui.painter().rect(lot, cr(14.0), p.accent.gamma_multiply(0.1), Stroke::new(1.0, p.accent.gamma_multiply(0.5)), StrokeKind::Inside);
+    icone(ui, pos2(lot.left() + 26.0, lot.center().y), 20.0, Icon::Pdf, p.accent);
+    texte(ui, pos2(lot.left() + 48.0, lot.center().y - 9.0), Align2::LEFT_CENTER, "Les 12 photos → un seul PDF", fb(13.5), p.text);
+    texte(ui, pos2(lot.left() + 48.0, lot.center().y + 11.0), Align2::LEFT_CENTER, "conversion par lot · A4 · document scanné", f(11.5), p.muted);
+    let mut yy = lot.bottom() + 24.0;
+    texte(ui, pos2(rp.left() + 18.0, yy), Align2::LEFT_CENTER, "TAILLE", fb(10.5), p.muted);
+    yy += 22.0;
+    texte(ui, pos2(rp.left() + 18.0, yy), Align2::LEFT_CENTER, "Largeur 1920 px", f(12.5), p.text);
+    curseur(ui, Rect::from_min_size(pos2(rp.left() + 130.0, yy - 3.0), vec2(rp.width() - 150.0, 6.0)), 0.48, p.accent, &p);
+    yy += 30.0;
+    texte(ui, pos2(rp.left() + 18.0, yy), Align2::LEFT_CENTER, "Qualité 85", f(12.5), p.text);
+    curseur(ui, Rect::from_min_size(pos2(rp.left() + 130.0, yy - 3.0), vec2(rp.width() - 150.0, 6.0)), 0.85, p.accent, &p);
+
+    // centre : l'image, en carte, avec recadrage (règle des tiers)
+    let cz = Rect::from_min_max(pos2(side.right() + 14.0, top), pos2(rp.left() - 14.0, s.bottom() - m - 42.0));
+    let iw = cz.width() - 40.0;
+    let ih = (iw * 0.75).min(cz.height() - 90.0);
+    let iw = ih / 0.75;
+    let img = Rect::from_center_size(pos2(cz.center().x, cz.top() + 10.0 + ih / 2.0), vec2(iw, ih));
+    ombre(ui, img, 10.0, 34, 14, Color32::BLACK.gamma_multiply(0.25));
+    miniature(ui, e, 12, img, 10.0);
+    let crop = img.shrink2(vec2(iw * 0.08, ih * 0.1));
+    let voile = Color32::BLACK.gamma_multiply(0.35);
+    for r in [
+        Rect::from_min_max(img.min, pos2(img.right(), crop.top())),
+        Rect::from_min_max(pos2(img.left(), crop.bottom()), img.max),
+        Rect::from_min_max(pos2(img.left(), crop.top()), pos2(crop.left(), crop.bottom())),
+        Rect::from_min_max(pos2(crop.right(), crop.top()), pos2(img.right(), crop.bottom())),
+    ] {
+        ui.painter().rect_filled(r, cr(0.0), voile);
+    }
+    ui.painter().rect_stroke(crop, cr(0.0), Stroke::new(2.0, Color32::WHITE), StrokeKind::Inside);
+    for k in 1..3 {
+        let xk = crop.left() + crop.width() * k as f32 / 3.0;
+        let yk = crop.top() + crop.height() * k as f32 / 3.0;
+        ui.painter().vline(xk, crop.top()..=crop.bottom(), Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.6)));
+        ui.painter().hline(crop.left()..=crop.right(), yk, Stroke::new(1.0, Color32::WHITE.gamma_multiply(0.6)));
+    }
+    for c in [crop.left_top(), crop.right_top(), crop.left_bottom(), crop.right_bottom()] {
+        ui.painter().rect_filled(Rect::from_center_size(c, vec2(12.0, 12.0)), cr(3.0), Color32::WHITE);
+    }
+    // outils flottants sous l'image
+    let tb = Rect::from_center_size(pos2(cz.center().x, img.bottom() + 40.0), vec2(470.0, 48.0));
+    verre(ui, e, tb, 24.0);
+    let tools = [(Icon::RotL, false), (Icon::RotR, false), (Icon::FlipH, false), (Icon::Crop, true), (Icon::Resize, false), (Icon::Undo, false)];
+    for (i, (ic, on)) in tools.iter().enumerate() {
+        let c = pos2(tb.left() + 30.0 + i as f32 * 44.0, tb.center().y);
+        let r = Rect::from_center_size(c, vec2(36.0, 36.0));
+        if *on {
+            ui.painter().rect_filled(r, cr(18.0), p.accent);
+        } else {
+            zone(ui, Id::unique("lb-t").with(i), r, false, &p, 18.0);
+        }
+        icone(ui, c, 18.0, *ic, if *on { p.on_accent } else { p.text });
+    }
+    pastille(ui, Rect::from_min_size(pos2(tb.right() - 176.0, tb.top() + 10.0), vec2(80.0, 28.0)), p.soft, "62 %", fb(12.5), p.text);
+    let ok = Rect::from_min_size(pos2(tb.right() - 88.0, tb.top() + 8.0), vec2(80.0, 32.0));
+    pastille(ui, ok, p.accent, "Rogner", fb(13.0), p.on_accent);
+
+    // barre d'état
+    let st = Rect::from_min_max(pos2(s.left() + m, s.bottom() - m - 32.0), pos2(s.right() - m, s.bottom() - m));
+    verre(ui, e, st, 16.0);
+    texte(ui, pos2(st.left() + 18.0, st.center().y), Align2::LEFT_CENTER, "jardin.heic · 4032 × 3024 · 3,1 Mo · HEIC (Windows)", f(12.0), p.muted);
+    texte(ui, pos2(st.right() - 18.0, st.center().y), Align2::RIGHT_CENTER, "Tab vue épurée · F plein écran · Ctrl+S copie", f(12.0), p.muted);
 }
 
 /// Le vrai onglet « Apparence » du socle (`Habillage::reglages`), dans un panneau de verre.
@@ -183,6 +491,8 @@ struct Etat {
     murs: Vec<(String, TextureHandle)>,
     /// Textures créées pendant l'image (gardées vivantes jusqu'au rendu).
     textures: Vec<TextureHandle>,
+    /// Image « vidéo » en haute définition (Lecteur).
+    video: Option<TextureHandle>,
 }
 
 fn f(size: f32) -> FontId {
@@ -1703,7 +2013,11 @@ impl ApplicationHandler for Runner {
         hab.set_dossier_cache("SocleMaquettes");
         self.mes.hab_new = t.elapsed().as_secs_f64() * 1000.0;
         let murs = charger_murs(&self.ctx);
-        self.etat = Some(Etat { hab, murs, textures: Vec::new() });
+        let video = self.m.nom.starts_with("lecteur-a").then(|| {
+            let img = socle::images::thumbnail(&wall("ThemeB", "img26.jpg"), 1600, &socle::Cancel::new()).expect("image vidéo");
+            self.ctx.load_texture("video", socle::images::to_color_image(&img), egui::TextureOptions::LINEAR)
+        });
+        self.etat = Some(Etat { hab, murs, textures: Vec::new(), video });
         window.request_redraw();
         self.gfx = Some(Gfx { window, egui, _context: context, surface, renderer: EguiSoftwareRender::new(ColorFieldOrder::Bgra), hwnd });
     }
