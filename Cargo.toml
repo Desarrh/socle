@@ -89,6 +89,10 @@ name = "maquettes_vigie"
 required-features = ["habillage", "testmode"]
 
 [[example]]
+name = "maquettes_lecteur3"
+required-features = ["habillage", "testmode"]
+
+[[example]]
 name = "polices"
 required-features = ["theme"]
 
@@ -110,4 +114,8 @@ strip = true
 
 [[example]]
 name = "maquettes_boutons"
+required-features = ["habillage", "testmode"]
+
+[[example]]
+name = "maquettes_tube3"
 required-features = ["habillage", "testmode"]
