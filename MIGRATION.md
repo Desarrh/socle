@@ -28,7 +28,7 @@ Alternatives écartées :
 - **crates.io** : publication publique et versions immuables, c'est lourd pour une crate interne.
 - **Dépôt privé** : la CI des dépôts publics n'y aurait pas accès sans jeton.
 
-Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »), `v0.1.8` (langue par défaut), `v0.2.0` (habillage, voir « Changements de la v0.2.0 »). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
+Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »), `v0.1.8` (langue par défaut), `v0.2.0` (habillage, voir « Changements de la v0.2.0 »), `v0.2.1` (thème Sombre / Clair / Comme Windows). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
 
 ## Polices (toutes les apps, v0.1.3)
 
@@ -337,6 +337,14 @@ renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
 - **Contraste** : l'opacité du verre est calculée pour que le texte secondaire (`muted`) garde un contraste d'au moins 4,5 à l'endroit le plus défavorable de l'image, puis vérifiée sur le résultat. Le texte directement posé sur le fond n'est pas garanti : `hab.calques().map(|c| c.texte_lisible_sur_base)` le dit, sinon le mettre sur du verre.
 - **Animations** : `theme::anim::{t, fond, soulever}` (150 ms). Coupées par l'utilisateur (Apparence) ou si Windows demande moins d'animations.
 - **Tests et maquettes** : `hab.set_dossier_cache("MonAppliTest")` pour ne pas écrire dans le cache de la vraie appli (règle n° 0).
+
+## 12. Changements de la v0.2.1 : thème Sombre / Clair / Comme Windows
+
+- `Apparence::theme: Option<ModeTheme>` (`Auto`, `Clair`, `Sombre`) ; `None` = thème de départ de l'identité (`Personnalite::theme` ; le Lanceur part en sombre, les autres suivent Windows). Les réglages existants se relisent tels quels.
+- `Habillage` décide du thème : `new` l'applique, `debut` suit Windows en direct en mode Auto (`ctx.system_theme()`). L'appli **ne passe plus son propre booléen** : elle lit `hab.sombre()`. Un ancien réglage de thème de l'appli (bouton soleil / lune, `dark: bool`) se convertit une fois en `hab.set_mode_theme(ctx, …)` puis disparaît, ou devient un raccourci vers `set_mode_theme`.
+- Onglet Apparence : section « Thème » en premier. Ctrl+K : « Thème : sombre / clair / comme Windows » (ids `apparence.theme.*`, gérés par `executer`).
+- `Personnalite::neutre` et `Habillage::palette_base()` : gris neutres au lieu de crème / bleu nuit (verre d'outil façon acrylique ; le Lanceur). Utiliser `palette_base()` à la place de `theme::palette(dark)` partout où l'appli lit la palette de base.
+- Maquettes : `examples/commun/maquettes.rs` (composants + boucle de capture), une maquette par appli dans `examples/maquettes_<appli>.rs`, capturée en sombre et en clair.
 
 ## Ce qui ne change pas
 

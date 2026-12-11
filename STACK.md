@@ -1,6 +1,6 @@
 # Socle — stack technique (document de référence)
 
-Bibliothèque Rust commune aux applis egui de Desarrh : `explorateur`, `lecteur-universel`, `vigie` et `tube`. Version 0.2.0. Dépôt public : https://github.com/Desarrh/socle. Guide d'adoption par app : [MIGRATION.md](MIGRATION.md).
+Bibliothèque Rust commune aux applis egui de Desarrh : `explorateur`, `lecteur-universel`, `vigie` et `tube`. Version 0.2.1. Dépôt public : https://github.com/Desarrh/socle. Guide d'adoption par app : [MIGRATION.md](MIGRATION.md).
 
 **Vocabulaire du document**
 - **Tube** (majuscule) désigne l'app de lecture YouTube. Le canal Windows qui relie deux instances d'une même app est appelé **tube nommé** (*named pipe*).
@@ -248,6 +248,7 @@ Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Window
   - **au repos** : 0 ms de CPU sur 2 s pour les 9 maquettes (au plus un tic d'horloge de 15,6 ms dans certains essais), et egui ne redemande aucune image. Le diaporama ne sonde pas : une seule demande d'image au moment du changement ;
   - **mémoire** : le verre, et la base quand elle est floue, sont gardés à demi-résolution : ~7 Mo à 2560×1440 (~18 Mo si la base est nette), au lieu de ~29 Mo ;
   - **contraste vérifié** : l'opacité du verre garantit un contraste ≥ 4,5 (WCAG AA) au texte secondaire, mesuré au 99,5ᵉ centile le plus défavorable de l'image réelle (tests sur fond blanc, noir, ciel clair) ; l'accent tiré de l'image est rendu lisible (contraste ≥ 3) ;
+  - **thème** Sombre / Clair / Comme Windows (v0.2.1), suivi en direct de Windows en mode Auto, thème de départ par identité ;
   - onglet **Apparence** commun (`reglages`), commandes Ctrl+K (`commandes`, `executer`), glisser-déposer d'une image ou d'un dossier (`gerer_depot`, `depot`), fond propre à une vue, réglages `Apparence` relus depuis un fichier vide ou ancien.
 - **Utilitaires** :
   - réglages : `.tmp` unique par écriture, `sync_all` avant le renommage, fichier abîmé gardé en `.bad`, enregistrement différé `Saver` avec `flush` à la fermeture et erreurs remontées (`take_error`) ;

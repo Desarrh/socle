@@ -43,6 +43,17 @@ pub enum ModeAccent {
     Perso(u32),
 }
 
+/// Thème clair, sombre, ou celui de Windows (suivi en direct).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModeTheme {
+    /// Suit Windows (Paramètres → Personnalisation → Couleurs), y compris quand il change.
+    #[default]
+    Auto,
+    Clair,
+    Sombre,
+}
+
 /// Réglages d'apparence, à garder dans les réglages de l'appli (`#[serde(default)]`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -52,13 +63,15 @@ pub struct Apparence {
     /// Fonds propres à une vue (clé choisie par l'appli : « bureau », « dev », « son »…).
     pub vues: BTreeMap<String, Fond>,
     pub accent: ModeAccent,
+    /// Thème ; `None` = thème de départ de l'identité de l'appli.
+    pub theme: Option<ModeTheme>,
     /// Micro-animations (coupées de toute façon si Windows demande moins d'animations).
     pub animations: bool,
 }
 
 impl Default for Apparence {
     fn default() -> Self {
-        Apparence { fond: None, vues: BTreeMap::new(), accent: ModeAccent::Image, animations: true }
+        Apparence { fond: None, vues: BTreeMap::new(), accent: ModeAccent::Image, theme: None, animations: true }
     }
 }
 
@@ -140,6 +153,8 @@ impl Habillage {
             visuels_image: None,
             cache: identite.id.to_string(),
         };
+        h.sombre = h.theme_voulu(ctx);
+        h.pal = h.palette_base();
         h.appliquer(ctx);
         h
     }
@@ -157,6 +172,46 @@ impl Habillage {
 
     pub fn sombre(&self) -> bool {
         self.sombre
+    }
+
+    /// Mode de thème en vigueur (choix de l'utilisateur, sinon celui de l'identité).
+    pub fn mode_theme(&self) -> ModeTheme {
+        self.apparence.theme.unwrap_or(self.identite.perso.theme)
+    }
+
+    /// Choisit le thème (Auto suit Windows à chaque image, dans [`debut`](Self::debut)).
+    pub fn set_mode_theme(&mut self, ctx: &Context, m: ModeTheme) {
+        self.apparence.theme = Some(m);
+        self.modifie = true;
+        let s = self.theme_voulu(ctx);
+        self.sombre = !s;
+        self.set_sombre(ctx, s);
+        ctx.request_repaint();
+    }
+
+    fn theme_voulu(&self, ctx: &Context) -> bool {
+        match self.mode_theme() {
+            ModeTheme::Auto => ctx.system_theme().map_or(self.sombre, |t| t == egui::Theme::Dark),
+            ModeTheme::Clair => false,
+            ModeTheme::Sombre => true,
+        }
+    }
+
+    /// Palette du thème avant habillage : crème / bleu nuit, ou gris neutres si l'identité le
+    /// demande (verre d'outil façon acrylique).
+    pub fn palette_base(&self) -> Palette {
+        let mut p = super::palette(self.sombre);
+        if self.identite.perso.neutre {
+            use super::hex;
+            if self.sombre {
+                (p.bg, p.chrome, p.surface, p.side, p.code) = (hex(0x111317), hex(0x0D0F12), hex(0x1A1D23), hex(0x16181D), hex(0x0D0F12));
+                (p.border, p.soft, p.hover_bg, p.text, p.muted) = (hex(0x2C3038), hex(0x252830), hex(0x22252C), hex(0xECEEF2), hex(0xA5ABB6));
+            } else {
+                (p.bg, p.chrome, p.surface, p.side, p.code) = (hex(0xF2F3F5), hex(0xE7E9ED), hex(0xFAFAFB), hex(0xEEF0F3), hex(0xF4F5F7));
+                (p.border, p.soft, p.hover_bg, p.text, p.muted) = (hex(0xD6DAE0), hex(0xE8EAEE), hex(0xEDEFF2), hex(0x1C1F24), hex(0x596170));
+            }
+        }
+        p
     }
 
     /// Un fond d'image est affiché (les panneaux sont alors en verre).
@@ -239,14 +294,14 @@ impl Habillage {
     }
 
     fn teintes(&self) -> Teintes {
-        let p = super::palette(self.sombre);
+        let p = self.palette_base();
         // le texte le moins contrasté (muted) sert de critère : tout le texte reste lisible
         Teintes { fond: p.bg, verre: p.surface, texte: p.muted }
     }
 
     /// Recalcule la palette et les visuels egui (accent, surfaces translucides sur image).
     fn appliquer(&mut self, ctx: &Context) {
-        let base = super::palette(self.sombre);
+        let base = self.palette_base();
         let mut p = base;
         let image = self.avec_image();
         let accent = match self.apparence.accent {
@@ -289,6 +344,10 @@ impl Habillage {
     /// zones de verre de l'image précédente, avance le diaporama.
     pub fn debut(&mut self, ctx: &Context) {
         ctx.data_mut(|d| d.remove::<Vec<(Rect, f32)>>(id_zones()));
+        let voulu = self.theme_voulu(ctx);
+        if voulu != self.sombre {
+            self.set_sombre(ctx, voulu);
+        }
         let pret = self.retour.lock().ok().and_then(|mut r| r.take());
         if let Some((dem, res)) = pret {
             if self.en_cours.as_ref().is_some_and(|(d, _)| *d == dem) {
@@ -329,7 +388,7 @@ impl Habillage {
             let reflet = if self.sombre { Color32::WHITE.gamma_multiply(0.16) } else { Color32::WHITE.gamma_multiply(0.7) };
             Frame::new().fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0, reflet)).corner_radius(r)
         } else {
-            let p = super::palette(self.sombre);
+            let p = self.palette_base();
             Frame::new().fill(p.surface).stroke(Stroke::new(1.0, p.border)).corner_radius(r)
         }
     }
@@ -358,7 +417,7 @@ impl Habillage {
                 self.demande_calques = None;
                 self.appliquer(ctx);
             }
-            buf.fill(super::palette(self.sombre).clear_u32());
+            buf.fill(self.palette_base().clear_u32());
             return;
         }
         self.demander(ctx, fond, w as u32, h as u32);
@@ -373,7 +432,7 @@ impl Habillage {
                     .collect();
                 fond::copier(c, buf, w, h, &zones);
             }
-            None => buf.fill(super::palette(self.sombre).clear_u32()),
+            None => buf.fill(self.palette_base().clear_u32()),
         }
     }
 
@@ -456,7 +515,7 @@ impl Habillage {
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("socle.depot")));
         painter.rect_filled(r, 0.0, Color32::BLACK.gamma_multiply(0.45));
         let b = Rect::from_center_size(r.center(), egui::vec2(380.0, 120.0));
-        painter.rect(b, CornerRadius::same(18), super::palette(self.sombre).surface, Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
+        painter.rect(b, CornerRadius::same(18), self.palette_base().surface, Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
         crate::icons::paint(&painter, Rect::from_center_size(b.center() - egui::vec2(0.0, 22.0), egui::vec2(30.0, 30.0)), Icon::Image, p.accent);
         painter.text(b.center() + egui::vec2(0.0, 22.0), egui::Align2::CENTER_CENTER, tr!("Déposer pour en faire le fond"), egui::FontId::proportional(16.0), p.text);
     }
@@ -475,6 +534,9 @@ impl Habillage {
             Command::new("apparence.windows", tr!("Fond : fond d'écran Windows")).group(g).icon(Icon::Image),
             Command::new("apparence.spotlight", tr!("Fond : Windows Spotlight")).group(g).icon(Icon::Sun),
             Command::new("apparence.uni", tr!("Fond : uni")).group(g).icon(Icon::Panel),
+            Command::new("apparence.theme.sombre", tr!("Thème : sombre")).group(g).icon(Icon::Moon),
+            Command::new("apparence.theme.clair", tr!("Thème : clair")).group(g).icon(Icon::Sun),
+            Command::new("apparence.theme.auto", tr!("Thème : comme Windows")).group(g).icon(Icon::Settings),
             Command::new("apparence.animations", tr!("Animations : activer / couper")).group(g).icon(Icon::Bolt),
         ]
     }
@@ -500,6 +562,9 @@ impl Habillage {
                 f.source = Source::Uni;
                 self.set_fond(ctx, f);
             }
+            "apparence.theme.sombre" => self.set_mode_theme(ctx, ModeTheme::Sombre),
+            "apparence.theme.clair" => self.set_mode_theme(ctx, ModeTheme::Clair),
+            "apparence.theme.auto" => self.set_mode_theme(ctx, ModeTheme::Auto),
             "apparence.animations" => {
                 self.apparence.animations = !self.apparence.animations;
                 self.modifie = true;
@@ -527,6 +592,19 @@ impl Habillage {
             self.utiliser(&ctx, d);
         }
         let mut f = self.fond_actif();
+
+        // thème
+        ui.label(egui::RichText::new(tr!("Thème")).size(super::taille::TITRE).strong());
+        ui.add_space(4.0);
+        let mut t = match self.mode_theme() {
+            ModeTheme::Auto => 0,
+            ModeTheme::Clair => 1,
+            ModeTheme::Sombre => 2,
+        };
+        if crate::ui::segmented(ui, &p, &mut t, &[(Some(Icon::Settings), tr!("Comme Windows")), (Some(Icon::Sun), tr!("Clair")), (Some(Icon::Moon), tr!("Sombre"))]) {
+            self.set_mode_theme(&ctx, [ModeTheme::Auto, ModeTheme::Clair, ModeTheme::Sombre][t]);
+        }
+        ui.add_space(14.0);
 
         // source, puis aperçu et chemin
         ui.label(egui::RichText::new(tr!("Fond")).size(super::taille::TITRE).strong());
@@ -694,7 +772,7 @@ impl Habillage {
         let p = self.pal;
         let rad = CornerRadius::same(10);
         let Some(c) = self.calques.clone().filter(|_| self.avec_image()) else {
-            ui.painter().rect_filled(r, rad, super::palette(self.sombre).bg);
+            ui.painter().rect_filled(r, rad, self.palette_base().bg);
             ui.painter().rect_stroke(r, rad, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
             return;
         };
@@ -761,12 +839,26 @@ mod tests {
     }
 
     #[test]
+    fn theme_choisi_ou_identite() {
+        let ctx = Context::default();
+        let mut h = Habillage::new(&ctx, super::super::identite::LANCEUR, Apparence::default(), false);
+        assert!(h.sombre(), "le Lanceur démarre en sombre (identité)");
+        assert_eq!(h.palette().bg, super::super::hex(0x111317), "gris neutres");
+        assert_eq!(h.executer(&ctx, "apparence.theme.clair"), Some(Retour::Fait));
+        assert!(!h.sombre() && h.modifie());
+        let _ = ctx.run_ui(Default::default(), |ui| h.debut(ui.ctx()));
+        assert!(!h.sombre(), "le choix tient d'une image à l'autre");
+        let m = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence { theme: Some(ModeTheme::Sombre), ..Apparence::default() }, false);
+        assert!(m.sombre());
+    }
+
+    #[test]
     fn uni_remplit_sans_thread() {
         let ctx = Context::default();
         let mut h = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence::default(), true);
         let mut buf = vec![0u32; 100];
         h.composer(&ctx, &mut buf, 10, 10);
-        assert!(buf.iter().all(|&v| v == super::super::palette(true).clear_u32()));
+        assert!(buf.iter().all(|&v| v == h.palette_base().clear_u32()));
         assert!(h.en_cours.is_none(), "fond uni : aucun travail lancé");
     }
 }

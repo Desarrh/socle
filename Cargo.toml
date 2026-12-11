@@ -1,6 +1,6 @@
 [package]
 name = "socle"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Socle commun des applis egui de Desarrh : thème, icônes, composants, recherche floue, palette Ctrl+K, images, utilitaires"
 license = "GPL-3.0-or-later"
@@ -66,6 +66,26 @@ required-features = ["testmode", "theme"]
 
 [[example]]
 name = "maquettes"
+required-features = ["habillage", "testmode"]
+
+[[example]]
+name = "maquettes_bilan"
+required-features = ["habillage", "testmode"]
+
+[[example]]
+name = "maquettes_taches"
+required-features = ["habillage", "testmode"]
+
+[[example]]
+name = "maquettes_lecteur"
+required-features = ["habillage", "testmode"]
+
+[[example]]
+name = "maquettes_tube"
+required-features = ["habillage", "testmode"]
+
+[[example]]
+name = "maquettes_vigie"
 required-features = ["habillage", "testmode"]
 
 [[example]]

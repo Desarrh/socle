@@ -516,7 +516,7 @@ fn verre(ui: &Ui, e: &Etat, r: Rect, rayon: f32) {
     let p = e.hab.palette();
     e.hab.marquer(ui.ctx(), r, rayon);
     if !e.hab.avec_image() {
-        ui.painter().rect_filled(r, cr(rayon), theme::palette(e.hab.sombre()).surface);
+        ui.painter().rect_filled(r, cr(rayon), e.hab.palette_base().surface);
     }
     let reflet = if e.hab.sombre() { Color32::WHITE.gamma_multiply(0.14) } else { Color32::WHITE.gamma_multiply(0.75) };
     ui.painter().rect_stroke(r, cr(rayon), Stroke::new(1.0, if e.hab.avec_image() { reflet } else { p.border }), StrokeKind::Inside);
@@ -2006,7 +2006,7 @@ impl ApplicationHandler for Runner {
         self.ctx.set_zoom_factor(PPP / window.scale_factor() as f32);
         theme::install_fonts_with(&self.ctx, theme::FontOptions { bold: true, emoji: false, symbols: true });
         theme::install_display(&self.ctx);
-        let app = Apparence { fond: Some(self.m.fond.clone()), accent: self.m.accent, ..Apparence::default() };
+        let app = Apparence { fond: Some(self.m.fond.clone()), accent: self.m.accent, theme: Some(if self.m.sombre { socle::theme::ModeTheme::Sombre } else { socle::theme::ModeTheme::Clair }), ..Apparence::default() };
         let t = Instant::now();
         let mut hab = Habillage::new(&self.ctx, self.m.appli, app, self.m.sombre);
         // règle n° 0 : rien dans les dossiers des vraies applis

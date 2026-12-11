@@ -15,7 +15,7 @@ pub mod habillage;
 #[cfg(feature = "habillage")]
 pub mod identite;
 #[cfg(feature = "habillage")]
-pub use habillage::{Apparence, Habillage, ModeAccent, Retour, verre};
+pub use habillage::{Apparence, Habillage, ModeAccent, ModeTheme, Retour, verre};
 
 /// Tailles de texte communes (DIRECTION.md §3).
 pub mod taille {

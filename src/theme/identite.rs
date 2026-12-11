@@ -3,6 +3,7 @@
 //! sa forme de carte et son fond de départ. L'utilisateur peut tout changer dans « Apparence ».
 
 use super::fond::{Cadrage, Fond, Source};
+use super::habillage::ModeTheme;
 use super::hex;
 use crate::icons::Icon;
 use egui::Color32;
@@ -20,6 +21,10 @@ pub struct Personnalite {
     pub titre_affiche: bool,
     /// Taille des grands titres.
     pub titre: f32,
+    /// Thème de départ (avant tout choix de l'utilisateur).
+    pub theme: ModeTheme,
+    /// Surfaces en gris neutres (verre d'outil, façon acrylique) au lieu du crème / bleu nuit.
+    pub neutre: bool,
 }
 
 /// Identité d'une appli (deux identités sont égales si elles ont le même `id`).
@@ -68,7 +73,7 @@ pub const EXPLORATEUR: Identite = Identite {
     icone: Icon::Folder,
     accent_sombre: hex(0x3EC6B5),
     accent_clair: hex(0x0F7366),
-    perso: Personnalite { fond: windows_flou, arrondi: 12, ligne: 30.0, titre_affiche: false, titre: 18.0 },
+    perso: Personnalite { fond: windows_flou, arrondi: 12, ligne: 30.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false },
 };
 
 /// Lanceur : rose vif façon Ultimate, acrylique très flou (on voit le bureau derrière).
@@ -78,7 +83,7 @@ pub const LANCEUR: Identite = Identite {
     icone: Icon::Search,
     accent_sombre: hex(0xFF6B9A),
     accent_clair: hex(0xB0285A),
-    perso: Personnalite { fond: windows_acrylique, arrondi: 18, ligne: 48.0, titre_affiche: false, titre: 20.0 },
+    perso: Personnalite { fond: windows_acrylique, arrondi: 18, ligne: 48.0, titre_affiche: false, titre: 20.0, theme: ModeTheme::Sombre, neutre: true },
 };
 
 /// Mémoire : ambre, fond uni par défaut (on y voit passer des données privées), aperçu large.
@@ -88,7 +93,7 @@ pub const MEMOIRE: Identite = Identite {
     icone: Icon::History,
     accent_sombre: hex(0xF5B83D),
     accent_clair: hex(0x8A5A00),
-    perso: Personnalite { fond: uni, arrondi: 14, ligne: 44.0, titre_affiche: true, titre: 26.0 },
+    perso: Personnalite { fond: uni, arrondi: 14, ligne: 44.0, titre_affiche: true, titre: 26.0, theme: ModeTheme::Auto, neutre: false },
 };
 
 /// Bilan : vert menthe, chiffres en grand.
@@ -98,7 +103,7 @@ pub const BILAN: Identite = Identite {
     icone: Icon::Chart,
     accent_sombre: hex(0x3EE6A8),
     accent_clair: hex(0x1E7A55),
-    perso: Personnalite { fond: spotlight, arrondi: 18, ligne: 36.0, titre_affiche: true, titre: 34.0 },
+    perso: Personnalite { fond: spotlight, arrondi: 18, ligne: 36.0, titre_affiche: true, titre: 34.0, theme: ModeTheme::Auto, neutre: false },
 };
 
 /// Tâches : corail.
@@ -108,7 +113,7 @@ pub const TACHES: Identite = Identite {
     icone: Icon::Check,
     accent_sombre: hex(0xFF8A65),
     accent_clair: hex(0xB4471F),
-    perso: Personnalite { fond: spotlight, arrondi: 14, ligne: 38.0, titre_affiche: true, titre: 28.0 },
+    perso: Personnalite { fond: spotlight, arrondi: 14, ligne: 38.0, titre_affiche: true, titre: 28.0, theme: ModeTheme::Auto, neutre: false },
 };
 
 /// Lecteur universel : violet, fond noir (l'image ou la vidéo est le fond).
@@ -118,7 +123,7 @@ pub const LECTEUR: Identite = Identite {
     icone: Icon::Play,
     accent_sombre: hex(0xC97CF0),
     accent_clair: hex(0x7A3DA8),
-    perso: Personnalite { fond: uni, arrondi: 12, ligne: 32.0, titre_affiche: false, titre: 18.0 },
+    perso: Personnalite { fond: uni, arrondi: 12, ligne: 32.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false },
 };
 
 /// Tube : rouge.
@@ -128,7 +133,7 @@ pub const TUBE: Identite = Identite {
     icone: Icon::Video,
     accent_sombre: hex(0xFF5A5A),
     accent_clair: hex(0xB3261E),
-    perso: Personnalite { fond: uni, arrondi: 16, ligne: 36.0, titre_affiche: true, titre: 28.0 },
+    perso: Personnalite { fond: uni, arrondi: 16, ligne: 36.0, titre_affiche: true, titre: 28.0, theme: ModeTheme::Auto, neutre: false },
 };
 
 /// Vigie : cyan.
@@ -138,7 +143,7 @@ pub const VIGIE: Identite = Identite {
     icone: Icon::Shield,
     accent_sombre: hex(0x4FD1E8),
     accent_clair: hex(0x13738A),
-    perso: Personnalite { fond: uni, arrondi: 10, ligne: 28.0, titre_affiche: false, titre: 18.0 },
+    perso: Personnalite { fond: uni, arrondi: 10, ligne: 28.0, titre_affiche: false, titre: 18.0, theme: ModeTheme::Auto, neutre: false },
 };
 
 /// Centre : indigo, grandes cartes (c'est un panneau de réglages qu'on survole).
@@ -148,7 +153,7 @@ pub const CENTRE: Identite = Identite {
     icone: Icon::Settings,
     accent_sombre: hex(0x8C9BFF),
     accent_clair: hex(0x3F4FC4),
-    perso: Personnalite { fond: spotlight, arrondi: 20, ligne: 40.0, titre_affiche: true, titre: 30.0 },
+    perso: Personnalite { fond: spotlight, arrondi: 20, ligne: 40.0, titre_affiche: true, titre: 30.0, theme: ModeTheme::Auto, neutre: false },
 };
 
 /// Toutes les identités (démo, tests).
