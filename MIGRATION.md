@@ -28,7 +28,7 @@ Alternatives écartées :
 - **crates.io** : publication publique et versions immuables, c'est lourd pour une crate interne.
 - **Dépôt privé** : la CI des dépôts publics n'y aurait pas accès sans jeton.
 
-Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
+Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »), `v0.1.8` (langue par défaut), `v0.2.0` (habillage, voir « Changements de la v0.2.0 »). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
 
 ## Polices (toutes les apps, v0.1.3)
 
@@ -287,7 +287,7 @@ Le changement est immédiat : la prochaine image est dans la nouvelle langue. Se
 
 ## 11. Changements de la v0.2.0 : habillage (fond d'image, verre, accent, identité)
 
-Branche `habillage`, **pas encore taguée** : aucune appli ne la suit tant que ses choix de design ne sont pas faits. Aucun changement cassant : sans la feature `habillage`, tout reste comme avant. `socle::theme` devient un dossier (`theme/mod.rs`) ; les chemins `socle::theme::*` ne changent pas. Nouveautés sans feature : `theme::couleur` (contraste WCAG, TSL, couleur dominante), `theme::anim` (micro-animations), `install_display` / `display()` (Segoe UI Black pour les titres « affiche », +0,9 Mo de RAM, seulement si l'appli l'appelle).
+Tag `v0.2.0`. Aucun changement cassant : sans la feature `habillage`, tout reste comme avant. `socle::theme` devient un dossier (`theme/mod.rs`) ; les chemins `socle::theme::*` ne changent pas. Nouveautés sans feature : `theme::couleur` (contraste WCAG, TSL, couleur dominante), `theme::anim` (micro-animations), `install_display` / `display()` (Segoe UI Black pour les titres « affiche », +0,9 Mo de RAM, seulement si l'appli l'appelle).
 
 Feature `habillage` = `ui` + `images` + `serde` + `windows-sys`. Pour une appli sans `images` (Vigie, Tube, Centre), elle ajoute la taille de `images` (voir STACK.md §2).
 
