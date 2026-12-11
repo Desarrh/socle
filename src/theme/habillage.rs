@@ -917,14 +917,30 @@ pub fn contourer(shapes: &mut Vec<egui::epaint::ClippedShape>, d: f32) {
         t.clear();
         textes(&cs.shape, &mut t);
         for ts in &t {
-            let c = ts.override_text_color.or_else(|| ts.galley.job.sections.first().map(|s| s.format.color)).unwrap_or(ts.fallback_color);
-            // couleur non prémultipliée : un texte estompé (invite, grisé) garde sa vraie teinte
-            let [r, g, b, _] = c.to_srgba_unmultiplied();
-            let ombre = if couleur::luminance(Color32::from_rgb(r, g, b)) > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
+            // contour par portion de couleur : chaque sommet du texte reçoit l'ombre qui
+            // convient à sa propre couleur (une ligne qui commence par l'accent n'impose plus
+            // son contour au reste)
+            let ombre_de = |c: Color32| {
+                let c = if c == Color32::PLACEHOLDER { ts.fallback_color } else { c };
+                let c = ts.override_text_color.unwrap_or(c);
+                // couleur non prémultipliée : un texte estompé (invite, grisé) garde sa vraie teinte
+                let [r, g, b, a] = c.to_srgba_unmultiplied();
+                let o = if couleur::luminance(Color32::from_rgb(r, g, b)) > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
+                o.gamma_multiply(a as f32 / 255.0 * ts.opacity_factor)
+            };
+            let mut g = (*ts.galley).clone();
+            for pr in &mut g.rows {
+                for v in &mut std::sync::Arc::make_mut(&mut pr.row).visuals.mesh.vertices {
+                    v.color = ombre_de(v.color);
+                }
+            }
+            let g = std::sync::Arc::new(g);
             for o in [egui::vec2(-d, 0.0), egui::vec2(d, 0.0), egui::vec2(0.0, -d), egui::vec2(0.0, d), egui::vec2(-d, -d), egui::vec2(d, -d), egui::vec2(-d, d), egui::vec2(d, d)] {
                 let mut c = ts.clone();
+                c.galley = g.clone();
                 c.pos += o;
-                c.override_text_color = Some(ombre.gamma_multiply(ts.opacity_factor));
+                c.override_text_color = None;
+                c.opacity_factor = 1.0;
                 c.underline = Stroke::NONE;
                 res.push(ClippedShape { clip_rect: cs.clip_rect, shape: Shape::Text(c), transform_after_tessellation: cs.transform_after_tessellation });
             }
@@ -1037,7 +1053,21 @@ mod tests {
         });
         contourer(&mut shapes, 1.0);
         let egui::Shape::Text(t) = &shapes[0].shape else { panic!() };
-        assert_eq!(t.override_text_color.map(|c| c.r()), Some(0), "texte blanc estompé : contour sombre");
+        let v = &t.galley.rows[0].row.visuals.mesh.vertices;
+        assert!(!v.is_empty() && v.iter().all(|v| v.color.r() == 0), "texte blanc estompé : contour sombre");
+        // deux portions : accent sombre puis texte clair → contour clair puis sombre
+        let mut job = egui::text::LayoutJob::default();
+        job.append("Verre", 0.0, egui::TextFormat { color: Color32::from_rgb(20, 40, 120), ..Default::default() });
+        job.append(" : invisible", 0.0, egui::TextFormat { color: Color32::WHITE, ..Default::default() });
+        let mut shapes = Vec::new();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let g = ui.painter().layout_job(job.clone());
+            shapes.push(egui::epaint::ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::galley(egui::pos2(0.0, 0.0), g, Color32::WHITE), transform_after_tessellation: Default::default() });
+        });
+        contourer(&mut shapes, 1.0);
+        let egui::Shape::Text(t) = &shapes[0].shape else { panic!() };
+        let cs: Vec<u8> = t.galley.rows[0].row.visuals.mesh.vertices.iter().map(|v| v.color.r()).collect();
+        assert!(cs.first().is_some_and(|&r| r > 0) && cs.last() == Some(&0), "contour par portion : {cs:?}");
     }
 
     #[test]

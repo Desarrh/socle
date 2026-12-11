@@ -374,6 +374,10 @@ renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
 
 - Contour du texte : la couleur du texte est lue sans prémultiplication ; un texte estompé (invite « Rechercher », commande grisée) garde un contour sombre au lieu de paraître en gras blanc. Rien à changer dans les applis.
 
+## 17. v0.2.6
+
+- Contour du texte calculé par portion de couleur (chaque glyphe reçoit l'ombre de sa propre couleur) : une ligne de la palette qui commence par l'accent ne paraît plus en gras. Rien à changer dans les applis.
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.
