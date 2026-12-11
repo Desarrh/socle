@@ -370,6 +370,10 @@ renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
 - Contour du texte (`contour_texte`, boutons) : sa couleur suit celle du texte (sombre sous un texte clair, clair sous un texte sombre), quel que soit le thème.
 - Verre invisible : seuls les boutons perdent leur fond ; les rails des curseurs et les cases restent visibles.
 
+## 16. v0.2.5
+
+- Contour du texte : la couleur du texte est lue sans prémultiplication ; un texte estompé (invite « Rechercher », commande grisée) garde un contour sombre au lieu de paraître en gras blanc. Rien à changer dans les applis.
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.

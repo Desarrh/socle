@@ -157,7 +157,7 @@ pub fn peindre(ui: &Ui, r: Rect, genre: Genre, e: Etat, invisible: bool, texte: 
     let rayon = ARRONDI.min(r.height() / 2.0);
     let pt = ui.painter();
     let mut contenu = p.text;
-    let ombre_de = |c: Color32| if crate::theme::couleur::luminance(c) > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
+    let ombre_de = |c: Color32| if { let [r, g, b, _] = c.to_srgba_unmultiplied(); crate::theme::couleur::luminance(Color32::from_rgb(r, g, b)) } > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
 
     if invisible {
         // verre invisible : pas de fond, un trait fin ; le survol pose un voile léger

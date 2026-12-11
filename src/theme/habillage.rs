@@ -918,7 +918,9 @@ pub fn contourer(shapes: &mut Vec<egui::epaint::ClippedShape>, d: f32) {
         textes(&cs.shape, &mut t);
         for ts in &t {
             let c = ts.override_text_color.or_else(|| ts.galley.job.sections.first().map(|s| s.format.color)).unwrap_or(ts.fallback_color);
-            let ombre = if couleur::luminance(c) > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
+            // couleur non prémultipliée : un texte estompé (invite, grisé) garde sa vraie teinte
+            let [r, g, b, _] = c.to_srgba_unmultiplied();
+            let ombre = if couleur::luminance(Color32::from_rgb(r, g, b)) > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
             for o in [egui::vec2(-d, 0.0), egui::vec2(d, 0.0), egui::vec2(0.0, -d), egui::vec2(0.0, d), egui::vec2(-d, -d), egui::vec2(d, -d), egui::vec2(-d, d), egui::vec2(d, d)] {
                 let mut c = ts.clone();
                 c.pos += o;
@@ -1023,6 +1025,19 @@ mod tests {
         assert!((h.fond_actif().verre - 0.1).abs() < 1e-6);
         h.executer(&ctx, "apparence.verre.auto");
         assert!(!h.fond_actif().exact);
+    }
+
+    #[test]
+    fn contour_d_un_texte_estompe_reste_sombre() {
+        let ctx = Context::default();
+        let mut shapes = Vec::new();
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            let g = ui.painter().layout_no_wrap("Rechercher".into(), egui::FontId::proportional(14.0), Color32::WHITE.gamma_multiply(0.4));
+            shapes.push(egui::epaint::ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::galley(egui::pos2(0.0, 0.0), g, Color32::WHITE), transform_after_tessellation: Default::default() });
+        });
+        contourer(&mut shapes, 1.0);
+        let egui::Shape::Text(t) = &shapes[0].shape else { panic!() };
+        assert_eq!(t.override_text_color.map(|c| c.r()), Some(0), "texte blanc estompé : contour sombre");
     }
 
     #[test]
