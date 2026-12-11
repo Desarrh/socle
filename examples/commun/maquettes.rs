@@ -41,7 +41,7 @@ struct Maquette {
 }
 
 fn image(p: PathBuf, flou: f32, voile: f32, verre: f32, ancre: [f32; 2]) -> Fond {
-    Fond { source: Source::Image { chemin: p }, flou, voile, verre, exact: false, cadrage: Cadrage::Remplir, ancre }
+    Fond { source: Source::Image { chemin: p }, flou, voile, verre, exact: false, flou_verre: 1.0, cadrage: Cadrage::Remplir, ancre }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -266,6 +266,8 @@ impl Runner {
             dessin(ui, etat);
         });
         self.mes.prochaine = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
+        let mut out = out;
+        etat.hab.contour_texte(&self.ctx, &mut out.shapes);
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         if g.surface.resize(w, h).is_err() {
             return;

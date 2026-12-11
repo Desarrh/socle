@@ -356,6 +356,14 @@ renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
 - Libellés raccourcis : « Apparence » (Ctrl+K), « Animations » ; ligne d'aide du glisser-déposer retirée (l'invite apparaît au survol).
 - Cache des fonds : clé v4 (les anciens fichiers sont ignorés puis élagués).
 
+## 14. Changements de la v0.2.3 : flou du verre réglable, verre invisible, boutons
+
+- `Fond::flou_verre` (0 = net, 1 = ≈ 40 px, le défaut ; `#[serde(default)]`). À 0, le verre est l'image elle-même : avec une teinte 0 (`exact`, `verre: 0.0`), le fond se voit tel quel sous les panneaux. Struct literal : ajouter `flou_verre: 1.0`. Cache des fonds : clé v5.
+- Onglet Apparence : « Flou du fond », « Flou du verre » (« net » à 0) et « Teinte du verre ». Ctrl+K : `apparence.verre.net` (bascule net / flou) et `apparence.verre.invisible` (teinte 0, flou du verre 0, flou du fond 0).
+- `Habillage::verre_invisible()` (teinte imposée sous 15 %) : les boutons egui perdent leur fond (trait fin).
+- **Une ligne à ajouter dans la boucle de rendu**, avant `tessellate` : `hab.contour_texte(&ctx, &mut out.shapes);` — quand le verre est invisible ou illisible, chaque texte reçoit un fin contour (8 copies décalées d'un pixel) au lieu d'un voile ; ne coûte rien sinon.
+- `socle::ui::bouton` (`Bouton::principal / secondaire / icone`, `bouton::peindre`) : nouveau style de boutons (relief discret, états soignés, variante verre invisible). **Planche à valider** (C:\Dev\maquettes\socle\boutons.png) : ne pas l'appliquer aux applis avant le retour de l'utilisateur.
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.

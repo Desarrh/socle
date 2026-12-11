@@ -5,7 +5,9 @@
 //! Règle des apps respectée : les composants **renvoient** ce qui s'est passé (clic, choix,
 //! validation) ; c'est l'app qui applique l'action ensuite.
 
+pub mod bouton;
 mod palette;
+pub use bouton::Bouton;
 pub use palette::{Command, Palette, help_window};
 
 use crate::autocomplete::{Autocomplete, Suggestion};

@@ -59,13 +59,13 @@ fn uni() -> Fond {
     Fond::default()
 }
 fn windows_flou() -> Fond {
-    Fond { source: Source::FondWindows, flou: 0.55, voile: 0.3, verre: 0.5, exact: false, cadrage: Cadrage::Remplir, ancre: [0.5, 0.5] }
+    Fond { source: Source::FondWindows, flou: 0.55, voile: 0.3, verre: 0.5, exact: false, flou_verre: 1.0, cadrage: Cadrage::Remplir, ancre: [0.5, 0.5] }
 }
 fn windows_acrylique() -> Fond {
-    Fond { source: Source::FondWindows, flou: 0.85, voile: 0.35, verre: 0.55, exact: false, cadrage: Cadrage::Remplir, ancre: [0.5, 0.5] }
+    Fond { source: Source::FondWindows, flou: 0.85, voile: 0.35, verre: 0.55, exact: false, flou_verre: 1.0, cadrage: Cadrage::Remplir, ancre: [0.5, 0.5] }
 }
 fn spotlight() -> Fond {
-    Fond { source: Source::Spotlight, flou: 0.25, voile: 0.3, verre: 0.5, exact: false, cadrage: Cadrage::Remplir, ancre: [0.5, 0.35] }
+    Fond { source: Source::Spotlight, flou: 0.25, voile: 0.3, verre: 0.5, exact: false, flou_verre: 1.0, cadrage: Cadrage::Remplir, ancre: [0.5, 0.35] }
 }
 
 /// Explorateur : sarcelle, fond d'écran Windows flouté (il prolonge le bureau), lignes serrées.

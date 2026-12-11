@@ -63,6 +63,8 @@ pub struct Fond {
     /// Opacité choisie par l'utilisateur, tenue telle quelle même si le texte devient peu
     /// lisible (jusqu'à 0 % pour voir le fond) ; [`Calques::verre_lisible`] le signale.
     pub exact: bool,
+    /// Flou du verre, 0 (image nette sous les panneaux) à 1 (≈ 40 px, le défaut).
+    pub flou_verre: f32,
     pub cadrage: Cadrage,
     /// Point focal (0..1, 0..1) : ce qui reste visible quand l'image est rognée.
     pub ancre: [f32; 2],
@@ -70,7 +72,7 @@ pub struct Fond {
 
 impl Default for Fond {
     fn default() -> Self {
-        Fond { source: Source::Uni, flou: 0.3, voile: 0.25, verre: 0.45, exact: false, cadrage: Cadrage::Remplir, ancre: [0.5, 0.4] }
+        Fond { source: Source::Uni, flou: 0.3, voile: 0.25, verre: 0.45, exact: false, flou_verre: 1.0, cadrage: Cadrage::Remplir, ancre: [0.5, 0.4] }
     }
 }
 
@@ -444,9 +446,22 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
     teinter(&mut base, t.fond, fond.voile);
     let accent = couleur::dominante(&base, 61).map(|c| couleur::accent_lisible(c, t.verre));
 
-    // verre : très flou, voilé comme la base, puis teinté juste assez pour le texte
-    flouter(&mut petit, sw as usize, sh as usize, 10.0);
-    teinter(&mut petit, t.fond, fond.voile);
+    // verre : flou (réglable, jusqu'à net), voilé comme la base, puis teinté juste assez pour
+    // le texte. Flou fort : au quart de la taille ; faible ou nul : depuis la base elle-même
+    // (à 0, le verre montre exactement l'image).
+    let flou_verre = fond.flou_verre.clamp(0.0, 1.0) * 40.0;
+    let (mut petit, gw, gh) = if flou_verre >= 8.0 {
+        flouter(&mut petit, sw as usize, sh as usize, flou_verre / k as f32);
+        teinter(&mut petit, t.fond, fond.voile);
+        (petit, sw, sh)
+    } else {
+        let mut g = base.clone();
+        let r = flou_verre * bw as f32 / w as f32;
+        if r >= 0.5 {
+            flouter(&mut g, bw as usize, bh as usize, r);
+        }
+        (g, bw, bh)
+    };
     // texte plus clair que la teinte : le pire endroit est le plus clair (et inversement)
     let clair = couleur::luminance(t.texte) > couleur::luminance(t.verre);
     let cible = cible(clair);
@@ -472,12 +487,12 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
         }
         verre_lisible = true;
     }
-    let verre = agrandir(&petit, sw as usize, sh as usize, hw as usize, hh as usize);
+    let (verre, vw, vh) = if gw == sw && gh == sh && flou_verre >= 8.0 { (agrandir(&petit, sw as usize, sh as usize, hw as usize, hh as usize), hw, hh) } else { (petit, gw, gh) };
 
     let pire_base = centile(&base, if clair { 0.97 } else { 0.03 });
     let texte_lisible_sur_base = lisible(pire_base, lt, clair, cible);
     let voile_min = couleur::opacite_min(pire_base, t.verre, t.texte, cible);
-    Calques { w, h, base, bw, bh, verre, vw: hw, vh: hh, accent, texte_lisible_sur_base, verre_lisible, voile_min, chemin: None }
+    Calques { w, h, base, bw, bh, verre, vw, vh, accent, texte_lisible_sur_base, verre_lisible, voile_min, chemin: None }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -486,7 +501,7 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
 
 /// Clé de cache : image (chemin, taille, date), taille de fenêtre, réglages, couleurs.
 pub(crate) fn cle(chemin: &Path, w: u32, h: u32, fond: &Fond, t: Teintes) -> u64 {
-    let mut s = format!("v4|{}|{w}x{h}|{:?}|{:?}|{:?}|{:?}|{}", chemin.display(), fond.flou, fond.voile, fond.verre, fond.cadrage, fond.exact);
+    let mut s = format!("v5|{}|{w}x{h}|{:?}|{:?}|{:?}|{:?}|{}|{:?}", chemin.display(), fond.flou, fond.voile, fond.verre, fond.cadrage, fond.exact, fond.flou_verre);
     s.push_str(&format!("|{:?}|{:?}|{:?}|{:?}", fond.ancre, t.fond, t.verre, t.texte));
     if let Ok(m) = std::fs::metadata(chemin) {
         s.push_str(&format!("|{}|{:?}", m.len(), m.modified().ok()));
@@ -738,6 +753,17 @@ mod tests {
         let pp = c.verre.iter().map(|&p| couleur::contraste_lum(couleur::luminance_u32(p), principal)).fold(f32::MAX, f32::min);
         assert!(pp >= 6.0, "texte principal {pp}");
         assert!(couleur::luminance_u32(c.verre[0]) < couleur::luminance(t.verre) - 0.1, "verre clair translucide");
+    }
+
+    #[test]
+    fn verre_invisible_montre_l_image_nette() {
+        let img = RgbaImage::from_fn(200, 100, |x, y| image::Rgba([(x * 5 % 256) as u8, (y * 7 % 256) as u8, 90, 255]));
+        let f = Fond { flou: 0.0, voile: 0.0, verre: 0.0, exact: true, flou_verre: 0.0, ..Fond::default() };
+        let c = preparer(&img, 200, 100, &f, teintes_sombres());
+        assert_eq!((c.vw, c.vh), (c.bw, c.bh));
+        assert!(c.verre == c.base, "teinte 0 et flou 0 : le verre est l'image elle-même");
+        let flou = preparer(&img, 200, 100, &Fond { flou_verre: 1.0, ..f }, teintes_sombres());
+        assert!(flou.verre.len() < flou.base.len(), "flou fort : calque réduit");
     }
 
     #[test]

@@ -233,6 +233,24 @@ impl Habillage {
         self.calques.as_ref().map(|c| c.voile_min.max(self.fond_actif().verre).clamp(0.0, 1.0))
     }
 
+    /// Verre presque invisible (teinte imposée sous 15 %) : boutons sans fond, texte détouré.
+    pub fn verre_invisible(&self) -> bool {
+        let f = self.fond_actif();
+        f.exact && f.verre < 0.15
+    }
+
+    /// À appeler sur `FullOutput::shapes` avant `tessellate` : quand le verre est presque
+    /// invisible ou que le texte n'y est plus lisible, chaque texte reçoit un fin contour
+    /// (copies décalées d'un pixel, sombre sous un texte clair) au lieu d'un voile. Ne coûte
+    /// rien sinon.
+    pub fn contour_texte(&self, ctx: &Context, shapes: &mut Vec<egui::epaint::ClippedShape>) {
+        if !self.avec_image() || !(self.verre_invisible() || !self.verre_lisible()) {
+            return;
+        }
+        let ombre = if self.sombre { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
+        contourer(shapes, ombre, 1.0 / ctx.pixels_per_point());
+    }
+
     /// Le texte reste lisible sur le verre (faux seulement si l'utilisateur a imposé une
     /// opacité trop faible).
     pub fn verre_lisible(&self) -> bool {
@@ -359,8 +377,17 @@ impl Habillage {
         }
         self.pal = p;
         super::apply(ctx, &p);
+        let invisible = image && self.verre_invisible();
         if image {
+            let trait_ = if self.sombre { Color32::WHITE.gamma_multiply(0.45) } else { Color32::BLACK.gamma_multiply(0.4) };
             ctx.all_styles_mut(|s| {
+                if invisible {
+                    // verre invisible : les boutons perdent leur fond, un trait fin les dessine
+                    for w in [&mut s.visuals.widgets.inactive, &mut s.visuals.widgets.noninteractive] {
+                        (w.bg_fill, w.weak_bg_fill) = (Color32::TRANSPARENT, Color32::TRANSPARENT);
+                    }
+                    s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, trait_);
+                }
                 s.visuals.panel_fill = Color32::TRANSPARENT;
                 s.visuals.window_fill = base.surface.gamma_multiply(0.96);
                 s.visuals.extreme_bg_color = base.code.gamma_multiply(0.7);
@@ -563,6 +590,8 @@ impl Habillage {
             Command::new("apparence.verre.plus", tr!("Verre : plus opaque")).group(g).icon(Icon::Panel),
             Command::new("apparence.verre.zero", tr!("Verre : transparent (0 %)")).group(g).icon(Icon::Eye),
             Command::new("apparence.verre.auto", tr!("Verre : automatique")).group(g).icon(Icon::Refresh),
+            Command::new("apparence.verre.net", tr!("Verre : net / flou")).group(g).icon(Icon::Image),
+            Command::new("apparence.verre.invisible", tr!("Verre : invisible (fond net, sans teinte)")).group(g).icon(Icon::Eye),
             Command::new("apparence.suivant", tr!("Fond suivant")).group(g).icon(Icon::Next).enabled(diapo),
             Command::new("apparence.windows", tr!("Fond : fond d'écran Windows")).group(g).icon(Icon::Image),
             Command::new("apparence.spotlight", tr!("Fond : Windows Spotlight")).group(g).icon(Icon::Sun),
@@ -604,6 +633,14 @@ impl Habillage {
                 };
                 f.verre = (f.verre * 100.0).round() / 100.0;
                 f.exact = true;
+                self.set_fond(ctx, f);
+            }
+            "apparence.verre.net" => {
+                f.flou_verre = if f.flou_verre > 0.0 { 0.0 } else { 1.0 };
+                self.set_fond(ctx, f);
+            }
+            "apparence.verre.invisible" => {
+                (f.verre, f.exact, f.flou_verre, f.flou) = (0.0, true, 0.0, 0.0);
                 self.set_fond(ctx, f);
             }
             "apparence.verre.auto" => {
@@ -712,13 +749,16 @@ impl Habillage {
         ui.add_enabled_ui(image, |ui| {
             ui.spacing_mut().slider_width = (ui.available_width() - 140.0).clamp(120.0, 320.0);
             egui::Grid::new("socle.apparence").num_columns(2).spacing([18.0, 10.0]).show(ui, |ui| {
-                ui.label(tr!("Flou"));
+                ui.label(tr!("Flou du fond"));
                 ui.add(egui::Slider::new(&mut f.flou, 0.0..=1.0).show_value(false));
                 ui.end_row();
                 ui.label(tr!("Assombrir"));
                 ui.add(egui::Slider::new(&mut f.voile, 0.0..=0.9).show_value(false));
                 ui.end_row();
-                ui.label(tr!("Opacité"));
+                ui.label(tr!("Flou du verre"));
+                ui.add(egui::Slider::new(&mut f.flou_verre, 0.0..=1.0).custom_formatter(|x, _| if x <= 0.001 { tr!("net").to_string() } else { format!("{:.0} %", x * 100.0) }));
+                ui.end_row();
+                ui.label(tr!("Teinte du verre"));
                 ui.horizontal(|ui| {
                     // automatique : le curseur montre l'opacité réellement obtenue
                     let mut v = if f.exact { f.verre } else { self.opacite_auto().unwrap_or(f.verre) };
@@ -859,6 +899,35 @@ impl Habillage {
             ui.painter().rect_stroke(r, rad, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
         }
     }
+}
+
+/// Ajoute devant chaque texte huit copies décalées de `d` points, de couleur `ombre`.
+pub fn contourer(shapes: &mut Vec<egui::epaint::ClippedShape>, ombre: Color32, d: f32) {
+    use egui::epaint::{ClippedShape, Shape};
+    fn textes(s: &Shape, out: &mut Vec<egui::epaint::TextShape>) {
+        match s {
+            Shape::Text(t) => out.push(t.clone()),
+            Shape::Vec(v) => v.iter().for_each(|s| textes(s, out)),
+            _ => {}
+        }
+    }
+    let mut res = Vec::with_capacity(shapes.len() * 2);
+    let mut t = Vec::new();
+    for cs in shapes.drain(..) {
+        t.clear();
+        textes(&cs.shape, &mut t);
+        for ts in &t {
+            for o in [egui::vec2(-d, 0.0), egui::vec2(d, 0.0), egui::vec2(0.0, -d), egui::vec2(0.0, d), egui::vec2(-d, -d), egui::vec2(d, -d), egui::vec2(-d, d), egui::vec2(d, d)] {
+                let mut c = ts.clone();
+                c.pos += o;
+                c.override_text_color = Some(ombre.gamma_multiply(ts.opacity_factor));
+                c.underline = Stroke::NONE;
+                res.push(ClippedShape { clip_rect: cs.clip_rect, shape: Shape::Text(c), transform_after_tessellation: cs.transform_after_tessellation });
+            }
+        }
+        res.push(cs);
+    }
+    *shapes = res;
 }
 
 /// Zones de verre déclarées cette image, en pixels physiques.
