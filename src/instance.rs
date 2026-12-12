@@ -102,6 +102,39 @@ pub fn start(app: &str, args: &[String]) -> Start {
     if forward(&pipe, args, Duration::from_secs(3)) { Start::Forwarded } else { Start::Alone }
 }
 
+/// Une instance de `app` tourne-t-elle dans cette session ?
+pub fn tourne(app: &str) -> bool {
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let w = wide(&names(app).0);
+    let h = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, w.as_ptr()) };
+    if h.is_null() {
+        return false;
+    }
+    unsafe { CloseHandle(h) };
+    true
+}
+
+/// Appli renommée (`Centre` → `Control`) : à appeler tout au début de `main`, avant de lire le
+/// moindre réglage. Attend jusqu'à 5 s qu'une instance de l'ancien nom se ferme (relance après
+/// une mise à jour), puis déplace ses données ([`crate::paths::migrer`]). Renvoie le nom à
+/// utiliser pour **tout** dans cette session (réglages, caches, instance unique) :
+/// - `nouveau` : migration faite ou rien à migrer ;
+/// - `ancien` : une instance de l'ancien nom tourne encore (`start(ancien, …)` lui transmettra
+///   les arguments) ou la copie a échoué (fichier verrouillé) ; on réessaie au démarrage suivant.
+pub fn renommage(ancien: &'static str, nouveau: &'static str) -> &'static str {
+    let fin = Instant::now() + Duration::from_secs(5);
+    while tourne(ancien) {
+        if Instant::now() >= fin {
+            return ancien;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    match crate::paths::migrer(ancien, nouveau) {
+        crate::paths::Migration::Echec(_) => ancien,
+        _ => nouveau,
+    }
+}
+
 /// Envoie les arguments à l'instance qui écoute sur `pipe`.
 fn forward(pipe: &str, args: &[String], timeout: Duration) -> bool {
     use std::os::windows::fs::OpenOptionsExt;

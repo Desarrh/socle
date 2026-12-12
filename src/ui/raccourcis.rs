@@ -4,7 +4,7 @@
 //! (texte de [`Raccourci::texte`], relu par [`Raccourci::lire`]).
 //!
 //! ```ignore
-//! if let Some(i) = socle::ui::raccourcis::editeur(ui, &p, egui::Id::new("rac"), "Explorateur", &mut liste) {
+//! if let Some(i) = socle::ui::raccourcis::editeur(ui, &p, egui::Id::new("rac"), "Files", &mut liste) {
 //!     reglages.raccourcis.insert(liste[i].id.clone(), liste[i].raccourci.map(|r| r.texte()));
 //! }
 //! ```
@@ -108,25 +108,25 @@ const fn g(touches: &'static str, appli: &'static str, action: &'static str) -> 
 /// Raccourcis globaux de l'écosystème (relevés dans le code des applis le 12/12/2026), plus
 /// ceux que le socle réserve dans toutes les fenêtres. À tenir à jour avec les notes communes.
 pub const GLOBAUX: &[Global] = &[
-    g("Alt+Espace", "Lanceur", "Barre de recherche"),
-    g("Alt+Maj+Espace", "Lanceur", "Accueil en grand"),
-    g("Alt+V", "Mémoire", "Historique"),
-    g("Ctrl+Maj+V", "Mémoire", "Secours de l'historique"),
-    g("Ctrl+Maj+S", "Mémoire", "Capture"),
-    g("Ctrl+Alt+C", "Centre", "Panneau"),
-    g("Ctrl+Alt+Fin", "Centre", "Écran suivant"),
-    g("Ctrl+Alt+↑", "Centre", "Luminosité +"),
-    g("Ctrl+Alt+↓", "Centre", "Luminosité −"),
-    g("Ctrl+Alt+Pause", "Centre", "Urgence"),
-    g("Alt+Pause", "Centre", "Urgence"),
-    g("Ctrl+Alt+S", "Centre", "Sortie audio suivante"),
-    g("Ctrl+Alt+H", "Centre", "HUD"),
-    g("Ctrl+Alt+M", "Centre", "Micro"),
-    g("Ctrl+Alt+G", "Centre", "Mode jeu"),
-    g("Ctrl+Alt+L", "Centre", "LED"),
-    g("Ctrl+Alt+I", "Centre", "Mode IA"),
-    g("Ctrl+Alt+T", "Tâches", "Widget : montrer / masquer"),
-    g("Ctrl+Alt+W", "Tâches", "Widget : cliquable"),
+    g("Alt+Espace", "Launcher", "Barre de recherche"),
+    g("Alt+Maj+Espace", "Launcher", "Accueil en grand"),
+    g("Alt+V", "Clip", "Historique"),
+    g("Ctrl+Maj+V", "Clip", "Secours de l'historique"),
+    g("Ctrl+Maj+S", "Clip", "Capture"),
+    g("Ctrl+Alt+C", "Control", "Panneau"),
+    g("Ctrl+Alt+Fin", "Control", "Écran suivant"),
+    g("Ctrl+Alt+↑", "Control", "Luminosité +"),
+    g("Ctrl+Alt+↓", "Control", "Luminosité −"),
+    g("Ctrl+Alt+Pause", "Control", "Urgence"),
+    g("Alt+Pause", "Control", "Urgence"),
+    g("Ctrl+Alt+S", "Control", "Sortie audio suivante"),
+    g("Ctrl+Alt+H", "Control", "HUD"),
+    g("Ctrl+Alt+M", "Control", "Micro"),
+    g("Ctrl+Alt+G", "Control", "Mode jeu"),
+    g("Ctrl+Alt+L", "Control", "LED"),
+    g("Ctrl+Alt+I", "Control", "Mode IA"),
+    g("Ctrl+Alt+T", "Tasks", "Widget : montrer / masquer"),
+    g("Ctrl+Alt+W", "Tasks", "Widget : cliquable"),
     g("Win+Alt+Espace", "Tube", "Lecture / pause"),
     g("Win+Alt+←", "Tube", "−10 s"),
     g("Win+Alt+→", "Tube", "+10 s"),
@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(Raccourci::lire("Win+Alt+M"), None);
         let e = Entree::depuis_texte("a", "A", None, "Win+Alt+M");
         assert_eq!(e.texte().as_deref(), Some("Win+Alt+M"), "Win+… gardé tel quel");
-        assert!(matches!(conflits("Lanceur", &[e], 0).as_slice(), [Conflit::Global(g)] if g.appli == "Tube"));
+        assert!(matches!(conflits("Launcher", &[e], 0).as_slice(), [Conflit::Global(g)] if g.appli == "Tube"));
         assert_eq!(Entree::depuis_texte("b", "B", None, "Impr").texte().as_deref(), Some("Impr"));
         assert_eq!(Entree::depuis_texte("c", "C", None, "Ctrl+Alt+C").texte_libre, None);
         assert_eq!(Raccourci::lire("Ctrl+"), None);
@@ -342,16 +342,16 @@ mod tests {
             Entree::new("d", "Rien", None),
         ];
         // l'Explorateur : Ctrl+Alt+C est au Centre
-        let c = conflits("Explorateur", &liste, 0);
-        assert!(matches!(&c[..], [Conflit::Global(g)] if g.appli == "Centre" && g.action == "Panneau"), "{c:?}");
+        let c = conflits("Files", &liste, 0);
+        assert!(matches!(&c[..], [Conflit::Global(g)] if g.appli == "Control" && g.action == "Panneau"), "{c:?}");
         // le Centre lui-même : pas de conflit avec son propre raccourci
-        assert!(conflits("Centre", &liste, 0).is_empty());
-        assert_eq!(conflits("Explorateur", &liste, 1), vec![Conflit::Liste(2)]);
-        assert_eq!(conflits("Explorateur", &liste, 2), vec![Conflit::Liste(1)]);
-        assert!(matches!(&conflits("Explorateur", &liste, 3)[..], [Conflit::Global(g)] if g.appli == "Toutes"));
-        assert!(conflits("Explorateur", &liste, 4).is_empty());
+        assert!(conflits("Control", &liste, 0).is_empty());
+        assert_eq!(conflits("Files", &liste, 1), vec![Conflit::Liste(2)]);
+        assert_eq!(conflits("Files", &liste, 2), vec![Conflit::Liste(1)]);
+        assert!(matches!(&conflits("Files", &liste, 3)[..], [Conflit::Global(g)] if g.appli == "Toutes"));
+        assert!(conflits("Files", &liste, 4).is_empty());
         // Maj ou Shift, ordre des modificateurs : même raccourci
-        assert!(conflit_global("Explorateur", &Raccourci::new(Modifiers::SHIFT | Modifiers::CTRL, Key::V)).is_some_and(|g| g.appli == "Mémoire"));
+        assert!(conflit_global("Files", &Raccourci::new(Modifiers::SHIFT | Modifiers::CTRL, Key::V)).is_some_and(|g| g.appli == "Clip"));
         assert!(decrire(&Conflit::Liste(2), &liste).contains("Coffre"));
     }
 
@@ -363,13 +363,13 @@ mod tests {
         let p = crate::theme::palette(true);
         // capture en cours sur la ligne 0, puis Ctrl+Alt+J (AZERTY : touche logique)
         let mut out = ctx.run_ui(Default::default(), |ui| {
-            editeur(ui, &p, id, "Explorateur", &mut liste);
+            editeur(ui, &p, id, "Files", &mut liste);
         });
         out.textures_delta.clear();
         ctx.data_mut(|d| d.insert_temp(id, 0usize));
         let ev = Event::Key { key: Key::J, physical_key: Some(Key::J), pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::ALT };
         let mut change = None;
-        let mut out = ctx.run_ui(egui::RawInput { events: vec![ev], ..Default::default() }, |ui| change = editeur(ui, &p, id, "Explorateur", &mut liste));
+        let mut out = ctx.run_ui(egui::RawInput { events: vec![ev], ..Default::default() }, |ui| change = editeur(ui, &p, id, "Files", &mut liste));
         out.textures_delta.clear();
         assert_eq!(change, Some(0));
         assert_eq!(liste[0].raccourci.map(|r| r.texte()).as_deref(), Some("Ctrl+Alt+J"));

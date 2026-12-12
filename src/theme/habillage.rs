@@ -1341,7 +1341,7 @@ impl Habillage {
             }
             if n.mode == ModeNuit::Auto {
                 ui.add_space(8.0);
-                ui.checkbox(&mut n.suivre_centre, tr!("Suivre le Centre")).on_hover_text(tr!("Soir ou Nuit dans le Centre ; sinon de 20 h à 7 h"));
+                ui.checkbox(&mut n.suivre_centre, tr!("Suivre Control")).on_hover_text(tr!("Soir ou Nuit dans Control ; sinon de 20 h à 7 h"));
             }
         });
         ui.add_space(8.0);

@@ -70,8 +70,8 @@ fn spotlight() -> Fond {
 
 /// Explorateur : sarcelle, fond d'écran Windows flouté (il prolonge le bureau), lignes serrées.
 pub const EXPLORATEUR: Identite = Identite {
-    id: "Explorateur",
-    nom: "Explorateur",
+    id: "Files",
+    nom: "Files",
     icone: Icon::Folder,
     accent_sombre: hex(0x3EC6B5),
     accent_clair: hex(0x0F7366),
@@ -80,8 +80,8 @@ pub const EXPLORATEUR: Identite = Identite {
 
 /// Lanceur : rose vif façon Ultimate, acrylique très flou (on voit le bureau derrière).
 pub const LANCEUR: Identite = Identite {
-    id: "Lanceur",
-    nom: "Lanceur",
+    id: "Launcher",
+    nom: "Launcher",
     icone: Icon::Search,
     accent_sombre: hex(0xFF6B9A),
     accent_clair: hex(0xB0285A),
@@ -91,8 +91,8 @@ pub const LANCEUR: Identite = Identite {
 /// Mémoire : ambre, fond uni par défaut (on y voit passer des données privées), aperçu large,
 /// verre brun chaud sous ses cartes brunes.
 pub const MEMOIRE: Identite = Identite {
-    id: "Memoire",
-    nom: "Mémoire",
+    id: "Clip",
+    nom: "Clip",
     icone: Icon::History,
     accent_sombre: hex(0xF5B83D),
     accent_clair: hex(0x8A5A00),
@@ -101,8 +101,8 @@ pub const MEMOIRE: Identite = Identite {
 
 /// Bilan : vert menthe, chiffres en grand.
 pub const BILAN: Identite = Identite {
-    id: "Bilan",
-    nom: "Bilan",
+    id: "Recap",
+    nom: "Recap",
     icone: Icon::Chart,
     accent_sombre: hex(0x3EE6A8),
     accent_clair: hex(0x1E7A55),
@@ -111,8 +111,8 @@ pub const BILAN: Identite = Identite {
 
 /// Tâches : corail.
 pub const TACHES: Identite = Identite {
-    id: "Taches",
-    nom: "Tâches",
+    id: "Tasks",
+    nom: "Tasks",
     icone: Icon::Check,
     accent_sombre: hex(0xFF8A65),
     accent_clair: hex(0xB4471F),
@@ -121,8 +121,8 @@ pub const TACHES: Identite = Identite {
 
 /// Lecteur universel : violet, fond noir (l'image ou la vidéo est le fond).
 pub const LECTEUR: Identite = Identite {
-    id: "LecteurUniversel",
-    nom: "Lecteur",
+    id: "Viewer",
+    nom: "Viewer",
     icone: Icon::Play,
     accent_sombre: hex(0xC97CF0),
     accent_clair: hex(0x7A3DA8),
@@ -141,8 +141,8 @@ pub const TUBE: Identite = Identite {
 
 /// Vigie : cyan.
 pub const VIGIE: Identite = Identite {
-    id: "Vigie",
-    nom: "Vigie",
+    id: "Lookout",
+    nom: "Lookout",
     icone: Icon::Shield,
     accent_sombre: hex(0x4FD1E8),
     accent_clair: hex(0x13738A),
@@ -151,8 +151,8 @@ pub const VIGIE: Identite = Identite {
 
 /// Centre : indigo, grandes cartes (c'est un panneau de réglages qu'on survole).
 pub const CENTRE: Identite = Identite {
-    id: "Centre",
-    nom: "Centre",
+    id: "Control",
+    nom: "Control",
     icone: Icon::Settings,
     accent_sombre: hex(0x8C9BFF),
     accent_clair: hex(0x3F4FC4),

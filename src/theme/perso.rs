@@ -87,8 +87,11 @@ pub fn lire_niveau(texte: &str) -> Option<Niveau> {
 }
 
 /// `%LOCALAPPDATA%\Centre\niveau-ecran.txt`.
+/// `%LOCALAPPDATA%\Control\niveau-ecran.txt`, ou celui de l'ancien Centre s'il est le seul.
 pub fn fichier_centre() -> PathBuf {
-    crate::paths::cache_dir("Centre").join("niveau-ecran.txt")
+    let neuf = crate::paths::cache_dir("Control").join("niveau-ecran.txt");
+    let ancien = crate::paths::cache_dir("Centre").join("niveau-ecran.txt");
+    if !neuf.exists() && ancien.exists() { ancien } else { neuf }
 }
 
 /// `%APPDATA%\Socle` (thèmes, thème partagé).

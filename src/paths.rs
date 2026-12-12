@@ -20,6 +20,105 @@ pub fn cache_dir(app: &str) -> PathBuf {
     env_dir("LOCALAPPDATA").join(app)
 }
 
+/// Résultat de [`migrer`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum Migration {
+    /// Rien à déplacer (pas d'ancien dossier, ou déjà migré).
+    Rien,
+    /// Données copiées, vérifiées ; l'ancien dossier s'appelle maintenant `<ancien>.migre`.
+    Faite,
+    /// Échec (fichier verrouillé, disque plein…) : rien n'a été retiré, l'appli garde l'ancien nom
+    /// pour cette session et on réessaie au démarrage suivant.
+    Echec(String),
+}
+
+/// Renommage d'une appli : déplace `%APPDATA%\<ancien>` et `%LOCALAPPDATA%\<ancien>` vers
+/// `<nouveau>`. Rien n'est jamais supprimé : copie de chaque fichier (un fichier déjà présent
+/// dans le nouveau dossier est gardé s'il est plus récent), relecture octet par octet, puis
+/// l'ancien dossier est renommé `<ancien>.migre`. Les deux racines sont copiées avant le moindre
+/// renommage : en cas d'échec, l'ancien nom reste entier et utilisable.
+pub fn migrer(ancien: &str, nouveau: &str) -> Migration {
+    migrer_dans(&[env_dir("APPDATA"), env_dir("LOCALAPPDATA")], ancien, nouveau)
+}
+
+/// [`migrer`] sur des racines données (tests).
+pub fn migrer_dans(racines: &[PathBuf], ancien: &str, nouveau: &str) -> Migration {
+    let paires: Vec<(PathBuf, PathBuf)> = racines.iter().map(|r| (r.join(ancien), r.join(nouveau))).filter(|(a, _)| a.is_dir()).collect();
+    if paires.is_empty() || ancien == nouveau {
+        return Migration::Rien;
+    }
+    for (a, n) in &paires {
+        if let Err(e) = copier_verifier(a, n) {
+            return Migration::Echec(format!("{} : {e}", a.display()));
+        }
+    }
+    for (a, _) in &paires {
+        let mut m = a.as_os_str().to_owned();
+        m.push(".migre");
+        let mut dest = PathBuf::from(m);
+        // un `.migre` d'un essai précédent : on n'écrase rien
+        let mut k = 2;
+        while dest.exists() {
+            let mut m = a.as_os_str().to_owned();
+            m.push(format!(".migre{k}"));
+            dest = PathBuf::from(m);
+            k += 1;
+        }
+        if let Err(e) = std::fs::rename(a, &dest) {
+            // copie complète et vérifiée : le nouveau dossier sert ; l'ancien reste en place
+            return Migration::Echec(format!("{} : {e}", a.display()));
+        }
+    }
+    Migration::Faite
+}
+
+fn copier_verifier(a: &std::path::Path, n: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(n)?;
+    for e in std::fs::read_dir(a)? {
+        let e = e?;
+        let (src, dst) = (e.path(), n.join(e.file_name()));
+        let t = e.file_type()?;
+        if t.is_dir() {
+            copier_verifier(&src, &dst)?;
+        } else if t.is_file() {
+            let ms = e.metadata()?;
+            // déjà là et plus récent dans le nouveau dossier : on le garde
+            if let Ok(md) = std::fs::metadata(&dst) {
+                if md.modified().ok() >= ms.modified().ok() {
+                    continue;
+                }
+            }
+            let tmp = dst.with_file_name(format!("{}.migration.tmp", e.file_name().to_string_lossy()));
+            std::fs::copy(&src, &tmp)?;
+            if !memes_octets(&src, &tmp)? {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(std::io::Error::other(format!("copie différente : {}", src.display())));
+            }
+            std::fs::rename(&tmp, &dst)?;
+        }
+    }
+    Ok(())
+}
+
+fn memes_octets(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    let (mut fa, mut fb) = (std::fs::File::open(a)?, std::fs::File::open(b)?);
+    if fa.metadata()?.len() != fb.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut ba, mut bb) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let na = fa.read(&mut ba)?;
+        if na == 0 {
+            return Ok(true);
+        }
+        fb.read_exact(&mut bb[..na])?;
+        if ba[..na] != bb[..na] {
+            return Ok(false);
+        }
+    }
+}
+
 /// Écriture atomique : `<fichier>.<pid>.<n>.tmp` puis renommage (un fichier n'est jamais à moitié écrit,
 /// même si l'app plante pendant l'écriture). Crée le dossier parent au besoin.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
@@ -45,4 +144,49 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
         let _ = std::fs::remove_file(&tmp);
         crate::tr!("remplacement de {f} : {e}", f = path.display(), e = e)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_profil_factice() {
+        let base = std::env::temp_dir().join(format!("socle-migration-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (roaming, local) = (base.join("Roaming"), base.join("Local"));
+        for r in [&roaming, &local] {
+            std::fs::create_dir_all(r.join("Vieux").join("sous")).unwrap();
+        }
+        std::fs::write(roaming.join("Vieux").join("settings.json"), b"{\"langue\":\"fr\"}").unwrap();
+        let gros: Vec<u8> = (0..300_000u32).map(|i| (i * 7) as u8).collect();
+        std::fs::write(local.join("Vieux").join("sous").join("journal.bin"), &gros).unwrap();
+        // un cache déjà créé sous le nouveau nom ne bloque pas la migration
+        std::fs::create_dir_all(local.join("Neuf").join("fonds")).unwrap();
+        std::fs::write(local.join("Neuf").join("fonds").join("a.qoi"), b"x").unwrap();
+        let racines = [roaming.clone(), local.clone()];
+        assert_eq!(migrer_dans(&racines, "Vieux", "Neuf"), Migration::Faite);
+        assert_eq!(std::fs::read(roaming.join("Neuf").join("settings.json")).unwrap(), b"{\"langue\":\"fr\"}");
+        assert_eq!(std::fs::read(local.join("Neuf").join("sous").join("journal.bin")).unwrap(), gros);
+        assert!(local.join("Neuf").join("fonds").join("a.qoi").exists());
+        // rien supprimé : l'ancien est renommé
+        assert!(!roaming.join("Vieux").exists() && roaming.join("Vieux.migre").join("settings.json").exists());
+        assert!(local.join("Vieux.migre").join("sous").join("journal.bin").exists());
+        // deuxième démarrage : rien à faire
+        assert_eq!(migrer_dans(&racines, "Vieux", "Neuf"), Migration::Rien);
+        // fichier verrouillé (ouvert sans partage) : échec, l'ancien reste entier
+        std::fs::create_dir_all(roaming.join("Autre")).unwrap();
+        std::fs::write(roaming.join("Autre").join("base.db"), b"donnees").unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let verrou = std::fs::OpenOptions::new().read(true).share_mode(0).open(roaming.join("Autre").join("base.db")).unwrap();
+            assert!(matches!(migrer_dans(&racines, "Autre", "Nouveau"), Migration::Echec(_)));
+            drop(verrou);
+            assert!(roaming.join("Autre").join("base.db").exists());
+            assert_eq!(migrer_dans(&racines, "Autre", "Nouveau"), Migration::Faite);
+            assert_eq!(std::fs::read(roaming.join("Nouveau").join("base.db")).unwrap(), b"donnees");
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
