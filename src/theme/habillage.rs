@@ -350,22 +350,16 @@ impl Habillage {
         self.calques.as_ref().map(|c| c.voile_min.max(self.fond_affiche().verre).clamp(0.0, 1.0))
     }
 
-    /// Verre presque invisible (teinte imposée sous 15 %) : boutons sans fond, texte détouré.
+    /// Verre presque invisible (teinte imposée sous 15 %) : boutons sans fond (trait fin).
     pub fn verre_invisible(&self) -> bool {
         let f = self.fond_affiche();
         f.exact && f.verre < 0.15
     }
 
-    /// À appeler sur `FullOutput::shapes` avant `tessellate` : quand le verre est presque
-    /// invisible ou que le texte n'y est plus lisible, chaque texte reçoit un fin contour
-    /// (copies décalées d'un pixel, sombre sous un texte clair) au lieu d'un voile. Ne coûte
-    /// rien sinon.
-    pub fn contour_texte(&self, ctx: &Context, shapes: &mut Vec<egui::epaint::ClippedShape>) {
-        if !self.avec_image() || !(self.verre_invisible() || !self.verre_lisible()) {
-            return;
-        }
-        contourer(shapes, 1.0 / ctx.pixels_per_point());
-    }
+    /// Ne fait plus rien depuis la v0.3.2 (le contour du texte a été retiré : jugé laid) ;
+    /// gardé pour que les applis qui l'appellent compilent encore. Retirer l'appel.
+    #[deprecated(since = "0.3.2", note = "le contour du texte a été retiré : supprimer l'appel")]
+    pub fn contour_texte(&self, _ctx: &Context, _shapes: &mut Vec<egui::epaint::ClippedShape>) {}
 
     /// Le texte reste lisible sur le verre (faux seulement si l'utilisateur a imposé une
     /// opacité trop faible).
@@ -1376,56 +1370,6 @@ impl Habillage {
     }
 }
 
-/// Ajoute devant chaque texte huit copies décalées de `d` points : sombres sous un texte
-/// clair, claires sous un texte sombre (la couleur du texte décide, pas le thème).
-pub fn contourer(shapes: &mut Vec<egui::epaint::ClippedShape>, d: f32) {
-    use egui::epaint::{ClippedShape, Shape};
-    fn textes(s: &Shape, out: &mut Vec<egui::epaint::TextShape>) {
-        match s {
-            Shape::Text(t) => out.push(t.clone()),
-            Shape::Vec(v) => v.iter().for_each(|s| textes(s, out)),
-            _ => {}
-        }
-    }
-    let mut res = Vec::with_capacity(shapes.len() * 2);
-    let mut t = Vec::new();
-    for cs in shapes.drain(..) {
-        t.clear();
-        textes(&cs.shape, &mut t);
-        for ts in &t {
-            // contour par portion de couleur : chaque sommet du texte reçoit l'ombre qui
-            // convient à sa propre couleur (une ligne qui commence par l'accent n'impose plus
-            // son contour au reste)
-            let ombre_de = |c: Color32| {
-                let c = if c == Color32::PLACEHOLDER { ts.fallback_color } else { c };
-                let c = ts.override_text_color.unwrap_or(c);
-                // couleur non prémultipliée : un texte estompé (invite, grisé) garde sa vraie teinte
-                let [r, g, b, a] = c.to_srgba_unmultiplied();
-                let o = if couleur::luminance(Color32::from_rgb(r, g, b)) > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
-                o.gamma_multiply(a as f32 / 255.0 * ts.opacity_factor)
-            };
-            let mut g = (*ts.galley).clone();
-            for pr in &mut g.rows {
-                for v in &mut std::sync::Arc::make_mut(&mut pr.row).visuals.mesh.vertices {
-                    v.color = ombre_de(v.color);
-                }
-            }
-            let g = std::sync::Arc::new(g);
-            for o in [egui::vec2(-d, 0.0), egui::vec2(d, 0.0), egui::vec2(0.0, -d), egui::vec2(0.0, d), egui::vec2(-d, -d), egui::vec2(d, -d), egui::vec2(-d, d), egui::vec2(d, d)] {
-                let mut c = ts.clone();
-                c.galley = g.clone();
-                c.pos += o;
-                c.override_text_color = None;
-                c.opacity_factor = 1.0;
-                c.underline = Stroke::NONE;
-                res.push(ClippedShape { clip_rect: cs.clip_rect, shape: Shape::Text(c), transform_after_tessellation: cs.transform_after_tessellation });
-            }
-        }
-        res.push(cs);
-    }
-    *shapes = res;
-}
-
 /// Zones de verre déclarées cette image, en pixels physiques.
 fn zones(ctx: &Context) -> Vec<Zone> {
     let ppp = ctx.pixels_per_point();
@@ -1524,33 +1468,6 @@ mod tests {
         assert!((h.fond_actif().verre - 0.1).abs() < 1e-6);
         h.executer(&ctx, "apparence.verre.auto");
         assert!(!h.fond_actif().exact);
-    }
-
-    #[test]
-    fn contour_d_un_texte_estompe_reste_sombre() {
-        let ctx = Context::default();
-        let mut shapes = Vec::new();
-        let _ = ctx.run_ui(Default::default(), |ui| {
-            let g = ui.painter().layout_no_wrap("Rechercher".into(), egui::FontId::proportional(14.0), Color32::WHITE.gamma_multiply(0.4));
-            shapes.push(egui::epaint::ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::galley(egui::pos2(0.0, 0.0), g, Color32::WHITE), transform_after_tessellation: Default::default() });
-        });
-        contourer(&mut shapes, 1.0);
-        let egui::Shape::Text(t) = &shapes[0].shape else { panic!() };
-        let v = &t.galley.rows[0].row.visuals.mesh.vertices;
-        assert!(!v.is_empty() && v.iter().all(|v| v.color.r() == 0), "texte blanc estompé : contour sombre");
-        // deux portions : accent sombre puis texte clair → contour clair puis sombre
-        let mut job = egui::text::LayoutJob::default();
-        job.append("Verre", 0.0, egui::TextFormat { color: Color32::from_rgb(20, 40, 120), ..Default::default() });
-        job.append(" : invisible", 0.0, egui::TextFormat { color: Color32::WHITE, ..Default::default() });
-        let mut shapes = Vec::new();
-        let _ = ctx.run_ui(Default::default(), |ui| {
-            let g = ui.painter().layout_job(job.clone());
-            shapes.push(egui::epaint::ClippedShape { clip_rect: Rect::EVERYTHING, shape: egui::Shape::galley(egui::pos2(0.0, 0.0), g, Color32::WHITE), transform_after_tessellation: Default::default() });
-        });
-        contourer(&mut shapes, 1.0);
-        let egui::Shape::Text(t) = &shapes[0].shape else { panic!() };
-        let cs: Vec<u8> = t.galley.rows[0].row.visuals.mesh.vertices.iter().map(|v| v.color.r()).collect();
-        assert!(cs.first().is_some_and(|&r| r > 0) && cs.last() == Some(&0), "contour par portion : {cs:?}");
     }
 
     #[test]

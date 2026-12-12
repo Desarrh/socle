@@ -1,6 +1,6 @@
 //! Boutons du socle : principal (accent), secondaire, icône. Relief discret (dégradé léger,
 //! liseré clair en haut, ombre courte), états soignés (survol, pressé, actif, désactivé,
-//! focus clavier) et variante « verre invisible » (plus de fond : un trait fin, texte détouré)
+//! focus clavier) et variante « verre invisible » (plus de fond : un trait fin)
 //! quand l'utilisateur a mis le verre à 0 %.
 //!
 //! ```ignore
@@ -142,22 +142,12 @@ fn degrade(ui: &Ui, r: Rect, haut: Color32, bas: Color32, rayon: f32) {
     ui.painter().add(egui::epaint::RectShape::filled(r, CornerRadius::same(rayon as u8), Color32::WHITE).with_texture(tex.id(), uv));
 }
 
-/// Texte (ou icône) détouré : 4 copies décalées d'un pixel, pour rester lisible sans fond.
-fn detoure(ui: &Ui, f: impl Fn(Pos2, Color32), pos: Pos2, c: Color32, ombre: Color32) {
-    let d = 1.0 / ui.ctx().pixels_per_point();
-    for o in [vec2(-d, 0.0), vec2(d, 0.0), vec2(0.0, -d), vec2(0.0, d), vec2(-d, -d), vec2(d, -d), vec2(-d, d), vec2(d, d)] {
-        f(pos + o, ombre);
-    }
-    f(pos, c);
-}
-
 /// Peint un bouton dans `r` avec l'état donné (sans interaction : planches, dessin à la main).
 pub fn peindre(ui: &Ui, r: Rect, genre: Genre, e: Etat, invisible: bool, texte: &str, icone: Option<Icon>, p: &Colors) {
     let sombre = p.dark;
     let rayon = ARRONDI.min(r.height() / 2.0);
     let pt = ui.painter();
     let mut contenu = p.text;
-    let ombre_de = |c: Color32| if { let [r, g, b, _] = c.to_srgba_unmultiplied(); crate::theme::couleur::luminance(Color32::from_rgb(r, g, b)) } > 0.3 { Color32::from_black_alpha(120) } else { Color32::from_white_alpha(170) };
 
     if invisible {
         // verre invisible : pas de fond, un trait fin ; le survol pose un voile léger
@@ -236,7 +226,7 @@ pub fn peindre(ui: &Ui, r: Rect, genre: Genre, e: Etat, invisible: bool, texte: 
     if let Some(ic) = icone {
         let paint = |c: Pos2, col: Color32| icons::paint(ui.painter(), Rect::from_center_size(c, vec2(16.0, 16.0)), ic, col);
         let c = pos2(x + 8.0, cy);
-        if invisible { detoure(ui, paint, c, c_icone, ombre_de(c_icone)) } else { paint(c, c_icone) }
+        paint(c, c_icone);
         x += iw + ecart;
     }
     if !texte.is_empty() {
@@ -244,6 +234,6 @@ pub fn peindre(ui: &Ui, r: Rect, genre: Genre, e: Etat, invisible: bool, texte: 
             ui.painter().text(pos, Align2::LEFT_CENTER, texte, font.clone(), col);
         };
         let pos = pos2(x, cy);
-        if invisible { detoure(ui, paint, pos, c_texte, ombre_de(c_texte)) } else { paint(pos, c_texte) }
+        paint(pos, c_texte);
     }
 }

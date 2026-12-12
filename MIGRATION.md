@@ -402,6 +402,10 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
 
 - Éditeur de raccourcis : `Entree::depuis_texte(id, nom, defaut, texte)` garde et affiche tel quel un raccourci qu'egui ne sait pas saisir (Win+…, Impr) au lieu de « — » ; `Entree::texte()` donne le texte à enregistrer ; conflits comparés en texte pour ces raccourcis. Remplacer `Entree { raccourci: Raccourci::lire(v), ..Entree::new(..) }` par `Entree::depuis_texte(..)` et enregistrer `e.texte()`.
 
+## 20. v0.3.2
+
+- **Contour du texte retiré** (jugé laid quand on baisse l'opacité du verre) : `Habillage::contour_texte` ne fait plus rien et est marqué obsolète ; **retirer la ligne `hab.contour_texte(&ctx, &mut out.shapes);`** de la boucle de rendu. `contourer` est supprimé. Les boutons en verre invisible (`Bouton::invisible`) ne détourent plus leur texte. L'avertissement « Texte peu lisible » de l'onglet Apparence reste.
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.
