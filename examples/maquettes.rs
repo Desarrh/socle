@@ -172,6 +172,24 @@ fn catalogue() -> Vec<Maquette> {
             survol: None,
             dessin: apparence_perso,
         },
+        Maquette {
+            nom: "socle-apparence-couleurs-sombre",
+            appli: identite::EXPLORATEUR,
+            sombre: true,
+            fond: Fond::default(),
+            accent: ModeAccent::Appli,
+            survol: None,
+            dessin: apparence,
+        },
+        Maquette {
+            nom: "socle-apparence-couleurs-clair",
+            appli: identite::EXPLORATEUR,
+            sombre: true,
+            fond: Fond::default(),
+            accent: ModeAccent::Appli,
+            survol: None,
+            dessin: apparence,
+        },
     ]
 }
 
@@ -2049,6 +2067,16 @@ impl ApplicationHandler for Runner {
         theme::install_display(&self.ctx);
         let app = Apparence { fond: Some(self.m.fond.clone()), accent: self.m.accent, theme: Some(if self.m.sombre { socle::theme::ModeTheme::Sombre } else { socle::theme::ModeTheme::Clair }), ..Apparence::default() };
         let t = Instant::now();
+        // thème Personnalisé (v0.4.0) : deux couleurs, le reste en est déduit
+        let couleurs = match self.m.nom {
+            "socle-apparence-couleurs-sombre" => Some((0x2A2421, 0x3A322D)),
+            "socle-apparence-couleurs-clair" => Some((0xE6ECEF, 0xFBFCFC)),
+            _ => None,
+        };
+        let app = match couleurs {
+            Some((principale, secondaire)) => Apparence { theme: Some(socle::theme::ModeTheme::Perso), couleurs: socle::theme::CouleursTheme { principale, secondaire }, ..app },
+            None => app,
+        };
         let mut hab = Habillage::new(&self.ctx, self.m.appli, app, self.m.sombre);
         // règle n° 0 : rien dans les dossiers des vraies applis
         hab.set_dossier_cache("SocleMaquettes");

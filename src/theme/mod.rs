@@ -17,7 +17,7 @@ pub mod identite;
 #[cfg(feature = "habillage")]
 pub mod perso;
 #[cfg(feature = "habillage")]
-pub use habillage::{Apparence, Habillage, ModeAccent, ModeTheme, Retour, verre};
+pub use habillage::{Apparence, CouleursTheme, Habillage, ModeAccent, ModeTheme, Retour, verre};
 #[cfg(feature = "habillage")]
 pub use perso::{Densite, ModeNuit, ProfilNuit};
 
@@ -173,6 +173,55 @@ pub fn palette(dark: bool) -> Palette {
             popup: hex(0xF5EDDC),
         }
     }
+}
+
+/// Palette « Personnalisé » tirée de deux couleurs : `principale` (fond de la fenêtre) et
+/// `secondaire` (panneaux, cartes, champs). Le texte, le texte secondaire et les états
+/// (survol, sélection, bordures, ajouts / suppressions) en sont déduits pour rester lisibles
+/// sur les deux. Rend aussi le pire contraste du texte courant (< 4,5 : peu lisible).
+pub fn palette_perso(principale: Color32, secondaire: Color32) -> (Palette, f32) {
+    use couleur::contraste;
+    let (bg, surface) = (principale, secondaire);
+    let pire = |t: Color32| contraste(t, bg).min(contraste(t, surface));
+    // texte : le clair ou le foncé qui se lit le mieux sur les deux couleurs
+    let (clair, fonce) = (hex(0xF2F4F7), hex(0x16181D));
+    let dark = pire(clair) >= pire(fonce);
+    let text = if dark { clair } else { fonce };
+    // texte secondaire : le plus proche des surfaces qui garde 4,5 (sinon le texte lui-même)
+    let mut muted = text;
+    for k in (1..=9).rev() {
+        let m = blend(text, surface, k as f32 * 0.05);
+        if pire(m) >= 4.5 {
+            muted = m;
+            break;
+        }
+    }
+    let base = palette(dark);
+    let vers = |t: f32| blend(surface, text, t);
+    let p = Palette {
+        dark,
+        bg,
+        chrome: blend(bg, if dark { Color32::BLACK } else { text }, 0.08),
+        surface,
+        side: blend(bg, surface, 0.5),
+        code: blend(surface, bg, 0.6),
+        border: vers(0.18),
+        soft: vers(0.07),
+        text,
+        muted,
+        accent: base.accent,
+        on_accent: base.on_accent,
+        live: base.live,
+        add: base.add,
+        del: base.del,
+        add_bg: blend(surface, base.add, 0.18),
+        del_bg: blend(surface, base.del, 0.18),
+        live_bg: blend(surface, base.live, 0.18),
+        sel_bg: vers(0.16),
+        hover_bg: vers(0.11),
+        popup: surface,
+    };
+    (p, pire(text))
 }
 
 /// Applique la palette aux `Visuals` egui (arrondis 6/8/10, sélection = accent à 35 %).

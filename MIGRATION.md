@@ -28,7 +28,7 @@ Alternatives écartées :
 - **crates.io** : publication publique et versions immuables, c'est lourd pour une crate interne.
 - **Dépôt privé** : la CI des dépôts publics n'y aurait pas accès sans jeton.
 
-Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »), `v0.1.8` (langue par défaut), `v0.2.0` (habillage, voir « Changements de la v0.2.0 »), `v0.2.1` (thème Sombre / Clair / Comme Windows). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
+Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »), `v0.1.8` (langue par défaut), `v0.2.0` (habillage, voir « Changements de la v0.2.0 »), `v0.2.1` (thème Sombre / Clair / Comme Windows), …, `v0.4.0` (thème Personnalisé, mémoire des fonds). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
 
 ## Polices (toutes les apps, v0.1.3)
 
@@ -405,6 +405,12 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
 ## 20. v0.3.2
 
 - **Contour du texte retiré** (jugé laid quand on baisse l'opacité du verre) : `Habillage::contour_texte` ne fait plus rien et est marqué obsolète ; **retirer la ligne `hab.contour_texte(&ctx, &mut out.shapes);`** de la boucle de rendu. `contourer` est supprimé. Les boutons en verre invisible (`Bouton::invisible`) ne détourent plus leur texte. L'avertissement « Texte peu lisible » de l'onglet Apparence reste.
+
+## 21. v0.4.0 : thème Personnalisé, mémoire des fonds
+
+- **Thème « Personnalisé »** : nouveau `ModeTheme::Perso` à côté de Clair, Sombre et Comme Windows. Deux couleurs, `Apparence::couleurs` (`CouleursTheme { principale, secondaire }`, `0xRRGGBB`) : principale = fond de la fenêtre, secondaire = panneaux, cartes et champs. Texte, texte secondaire, survol, sélection, bordures et accent en sont déduits (`theme::palette_perso`) pour rester lisibles ; « Texte peu lisible » s'affiche si aucune couleur de texte n'atteint 4,5 sur les deux (`Habillage::couleurs_peu_lisibles`). Couleurs enregistrées avec l'apparence, incluses dans les thèmes exportés et partagés, et gardées quand on repasse sur un autre thème. Commande Ctrl+K `apparence.theme.perso`.
+- **Le fond retrouve le dernier choix de chaque type** : Dossier → Uni → Dossier rend le dossier choisi (idem image). `Apparence::derniers_fonds` (gardé dans les réglages, pas dans un thème exporté ou partagé) ; `Habillage::changer_type_de_fond(&mut fond, i)` pour une appli qui a son propre sélecteur.
+- **À faire dans une appli** : `tag = "v0.4.0"`, rien d'autre si elle utilise `Habillage::reglages` / `reglages_fond`. Un `match` exhaustif sur `ModeTheme` dans l'appli doit traiter `ModeTheme::Perso` (en général comme un thème dont le côté sombre se lit sur `hab.sombre()`). Les réglages existants se relisent sans changement (`#[serde(default)]`).
 
 ## Ce qui ne change pas
 

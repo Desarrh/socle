@@ -53,6 +53,36 @@ pub enum ModeTheme {
     Auto,
     Clair,
     Sombre,
+    /// Deux couleurs choisies ([`Apparence::couleurs`]) ; texte et états en sont déduits.
+    Perso,
+}
+
+/// Couleurs du thème « Personnalisé » (`0xRRGGBB`), gardées même quand un autre thème est
+/// choisi (on les retrouve en revenant à « Personnalisé »).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CouleursTheme {
+    /// Fond de la fenêtre.
+    pub principale: u32,
+    /// Panneaux, cartes et champs.
+    pub secondaire: u32,
+}
+
+impl Default for CouleursTheme {
+    fn default() -> Self {
+        CouleursTheme { principale: 0x1B2622, secondaire: 0x24332D }
+    }
+}
+
+/// Type d'une source de fond, clé de [`Apparence::derniers_fonds`].
+fn type_de_source(s: &Source) -> &'static str {
+    match s {
+        Source::Uni => "uni",
+        Source::Image { .. } => "image",
+        Source::Dossier { .. } => "dossier",
+        Source::FondWindows => "windows",
+        Source::Spotlight => "spotlight",
+    }
 }
 
 /// Réglages d'apparence, à garder dans les réglages de l'appli (`#[serde(default)]`).
@@ -78,6 +108,11 @@ pub struct Apparence {
     pub nuit: ProfilNuit,
     /// Horodatage du dernier thème partagé adopté (`%APPDATA%\Socle\theme-partage.json`).
     pub partage_vu: u64,
+    /// Couleurs du thème « Personnalisé ».
+    pub couleurs: CouleursTheme,
+    /// Dernier choix de chaque type de fond (« image », « dossier »…) : revenir sur un type
+    /// rend l'image ou le dossier choisi avant.
+    pub derniers_fonds: BTreeMap<String, Source>,
 }
 
 impl Default for Apparence {
@@ -94,6 +129,8 @@ impl Default for Apparence {
             arrondi: None,
             nuit: ProfilNuit::default(),
             partage_vu: 0,
+            couleurs: CouleursTheme::default(),
+            derniers_fonds: BTreeMap::new(),
         }
     }
 }
@@ -314,12 +351,27 @@ impl Habillage {
             ModeTheme::Auto => ctx.system_theme().map_or(self.sombre, |t| t == egui::Theme::Dark),
             ModeTheme::Clair => false,
             ModeTheme::Sombre => true,
+            ModeTheme::Perso => self.palette_perso().0.dark,
         }
+    }
+
+    /// Palette du thème « Personnalisé » et pire contraste du texte.
+    fn palette_perso(&self) -> (Palette, f32) {
+        let c = self.apparence.couleurs;
+        super::palette_perso(super::hex(c.principale), super::hex(c.secondaire))
+    }
+
+    /// Le texte du thème « Personnalisé » se lit mal sur l'une des deux couleurs (< 4,5).
+    pub fn couleurs_peu_lisibles(&self) -> bool {
+        self.palette_perso().1 < couleur::CONTRASTE_TEXTE
     }
 
     /// Palette du thème avant habillage : crème / bleu nuit, ou gris neutres si l'identité le
     /// demande (verre d'outil façon acrylique).
     pub fn palette_base(&self) -> Palette {
+        if self.mode_theme() == ModeTheme::Perso {
+            return self.palette_perso().0;
+        }
         let mut p = super::palette(self.sombre);
         if self.identite.perso.neutre {
             use super::hex;
@@ -403,6 +455,7 @@ impl Habillage {
 
     /// Remplace le fond (de la vue courante si elle a déjà le sien, sinon de l'appli).
     pub fn set_fond(&mut self, ctx: &Context, f: Fond) {
+        self.apparence.derniers_fonds.insert(type_de_source(&f.source).to_string(), f.source.clone());
         if self.fond_propre_a_la_vue() {
             self.apparence.vues.insert(self.vue.clone(), f);
         } else {
@@ -427,6 +480,35 @@ impl Habillage {
         self.modifie = true;
         self.appliquer(ctx);
         ctx.request_repaint();
+    }
+
+    /// Change le type du fond (0 uni, 1 image, 2 dossier, 3 Windows, 4 Spotlight) en gardant
+    /// le dernier choix de chaque type : revenir sur « Dossier » rend le dossier choisi avant.
+    pub fn changer_type_de_fond(&mut self, f: &mut Fond, i: usize) {
+        self.apparence.derniers_fonds.insert(type_de_source(&f.source).to_string(), f.source.clone());
+        let cle = ["uni", "image", "dossier", "windows", "spotlight"][i];
+        let garder = match &f.source {
+            Source::Image { chemin } | Source::Dossier { chemin, .. } => chemin.clone(),
+            _ => PathBuf::new(),
+        };
+        f.source = match i {
+            0 => Source::Uni,
+            1 => Source::Image { chemin: if garder.is_file() { garder } else { PathBuf::new() } },
+            2 => Source::Dossier { chemin: if garder.is_dir() { garder } else { garder.parent().map(PathBuf::from).unwrap_or_default() }, minutes: 30 },
+            3 => Source::FondWindows,
+            _ => Source::Spotlight,
+        };
+        // dernier choix de ce type (image ou dossier choisi avant), s'il existe encore
+        if let Some(s) = self.apparence.derniers_fonds.get(cle) {
+            let existe = match s {
+                Source::Image { chemin } => chemin.is_file(),
+                Source::Dossier { chemin, .. } => chemin.is_dir(),
+                _ => true,
+            };
+            if existe {
+                f.source = s.clone();
+            }
+        }
     }
 
     /// Utilise une image (ou un dossier, en diaporama) comme fond.
@@ -548,8 +630,9 @@ impl Habillage {
     /// Prend un thème (importé ou partagé) en gardant les fonds propres aux vues.
     fn adopter(&mut self, ctx: &Context, t: Apparence, partage: Option<u64>) {
         let vues = std::mem::take(&mut self.apparence.vues);
+        let derniers_fonds = std::mem::take(&mut self.apparence.derniers_fonds);
         let vu = partage.unwrap_or(self.apparence.partage_vu);
-        self.apparence = Apparence { vues, partage_vu: vu, ..t };
+        self.apparence = Apparence { vues, derniers_fonds, partage_vu: vu, ..t };
         self.modifie = true;
         self.verif = None;
         self.rafraichir(ctx);
@@ -600,6 +683,8 @@ impl Habillage {
             ModeAccent::Image => self.calques.as_ref().filter(|_| image).and_then(|c| c.accent).unwrap_or(self.identite.accent(self.sombre)),
             ModeAccent::Appli => self.identite.accent(self.sombre),
         };
+        // couleurs choisies : l'accent de l'image ou de l'appli est ajusté à leurs surfaces
+        let accent = if self.mode_theme() == ModeTheme::Perso { couleur::accent_lisible(accent, base.surface) } else { accent };
         p.accent = accent;
         p.on_accent = if couleur::contraste(Color32::WHITE, accent) >= couleur::contraste(hex_noir(), accent) { Color32::WHITE } else { hex_noir() };
         p.sel_bg = super::blend(base.surface, accent, if self.sombre { 0.30 } else { 0.22 });
@@ -844,6 +929,7 @@ impl Habillage {
             Command::new("apparence.theme.sombre", tr!("Thème : sombre")).group(g).icon(Icon::Moon),
             Command::new("apparence.theme.clair", tr!("Thème : clair")).group(g).icon(Icon::Sun),
             Command::new("apparence.theme.auto", tr!("Thème : comme Windows")).group(g).icon(Icon::Settings),
+            Command::new("apparence.theme.perso", tr!("Thème : personnalisé")).group(g).icon(Icon::Panel),
             Command::new("apparence.animations", tr!("Animations : activer / couper")).group(g).icon(Icon::Bolt),
             Command::new("apparence.texte.plus", tr!("Texte : plus grand")).group(g).icon(Icon::Plus),
             Command::new("apparence.texte.moins", tr!("Texte : plus petit")).group(g).icon(Icon::Resize),
@@ -906,6 +992,7 @@ impl Habillage {
             "apparence.theme.sombre" => self.set_mode_theme(ctx, ModeTheme::Sombre),
             "apparence.theme.clair" => self.set_mode_theme(ctx, ModeTheme::Clair),
             "apparence.theme.auto" => self.set_mode_theme(ctx, ModeTheme::Auto),
+            "apparence.theme.perso" => self.set_mode_theme(ctx, ModeTheme::Perso),
             "apparence.animations" => {
                 self.apparence.animations = !self.apparence.animations;
                 self.modifie = true;
@@ -985,9 +1072,30 @@ impl Habillage {
             ModeTheme::Auto => 0,
             ModeTheme::Clair => 1,
             ModeTheme::Sombre => 2,
+            ModeTheme::Perso => 3,
         };
-        if crate::ui::segmented(ui, &p, &mut t, &[(Some(Icon::Settings), tr!("Comme Windows")), (Some(Icon::Sun), tr!("Clair")), (Some(Icon::Moon), tr!("Sombre"))]) {
-            self.set_mode_theme(&ctx, [ModeTheme::Auto, ModeTheme::Clair, ModeTheme::Sombre][t]);
+        let choix = [(Some(Icon::Settings), tr!("Comme Windows")), (Some(Icon::Sun), tr!("Clair")), (Some(Icon::Moon), tr!("Sombre")), (Some(Icon::Panel), tr!("Personnalisé"))];
+        if crate::ui::segmented(ui, &p, &mut t, &choix) {
+            self.set_mode_theme(&ctx, [ModeTheme::Auto, ModeTheme::Clair, ModeTheme::Sombre, ModeTheme::Perso][t]);
+        }
+        if t == 3 {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let c = &mut self.apparence.couleurs;
+                for (texte, v) in [(tr!("Couleur principale"), &mut c.principale), (tr!("Couleur secondaire"), &mut c.secondaire)] {
+                    let mut col = super::hex(*v);
+                    if egui::color_picker::color_edit_button_srgba(ui, &mut col, egui::color_picker::Alpha::Opaque).changed() {
+                        *v = couleur_hex(col);
+                    }
+                    ui.label(texte);
+                    ui.add_space(12.0);
+                }
+                if self.couleurs_peu_lisibles() {
+                    let (r, resp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                    crate::icons::paint(ui.painter(), r, Icon::Warning, p.live);
+                    resp.on_hover_text(tr!("Texte peu lisible"));
+                }
+            });
         }
         ui.add_space(14.0);
 
@@ -1003,17 +1111,7 @@ impl Habillage {
         };
         let items = [(Some(Icon::Panel), tr!("Uni")), (Some(Icon::Image), tr!("Image")), (Some(Icon::Folder), tr!("Dossier")), (None, "Windows"), (Some(Icon::Sun), "Spotlight")];
         if crate::ui::segmented(ui, &p, &mut i, &items) {
-            let garder = match &f.source {
-                Source::Image { chemin } | Source::Dossier { chemin, .. } => chemin.clone(),
-                _ => PathBuf::new(),
-            };
-            f.source = match i {
-                0 => Source::Uni,
-                1 => Source::Image { chemin: if garder.is_file() { garder } else { PathBuf::new() } },
-                2 => Source::Dossier { chemin: if garder.is_dir() { garder } else { garder.parent().map(PathBuf::from).unwrap_or_default() }, minutes: 30 },
-                3 => Source::FondWindows,
-                _ => Source::Spotlight,
-            };
+            self.changer_type_de_fond(&mut f, i);
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -1633,5 +1731,73 @@ mod tests {
         h.composer(&ctx, &mut buf, 10, 10);
         assert!(buf.iter().all(|&v| v == h.palette_base().clear_u32()));
         assert!(h.en_cours.is_none(), "fond uni : aucun travail lancé");
+    }
+
+    #[test]
+    fn type_de_fond_garde_le_dernier_choix() {
+        // Dossier choisi, puis Uni, puis de nouveau Dossier : le dossier revient (idem image)
+        let d = dossier("derniers");
+        let img = d.join("a.png");
+        std::fs::write(&img, b"x").unwrap();
+        let ctx = Context::default();
+        let mut h = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence::default(), true);
+        h.utiliser(&ctx, d.clone());
+        let mut f = h.fond_actif();
+        for (i, attendu) in [(0, Source::Uni), (2, Source::Dossier { chemin: d.clone(), minutes: 30 })] {
+            h.changer_type_de_fond(&mut f, i);
+            assert_eq!(f.source, attendu);
+            h.set_fond(&ctx, f.clone());
+        }
+        h.utiliser(&ctx, img.clone());
+        let mut f = h.fond_actif();
+        h.changer_type_de_fond(&mut f, 0);
+        h.set_fond(&ctx, f.clone());
+        h.changer_type_de_fond(&mut f, 1);
+        assert_eq!(f.source, Source::Image { chemin: img.clone() }, "l'image revient");
+        h.changer_type_de_fond(&mut f, 2);
+        assert_eq!(f.source, Source::Dossier { chemin: d.clone(), minutes: 30 }, "et le dossier aussi");
+        // gardé dans les réglages, mais pas dans un thème exporté ou partagé
+        let a: Apparence = serde_json::from_str(&serde_json::to_string(&h.apparence).unwrap()).unwrap();
+        assert_eq!(a.derniers_fonds.len(), 3);
+        assert!(h.theme().derniers_fonds.is_empty());
+        // un fichier disparu n'est pas rendu
+        std::fs::remove_file(&img).unwrap();
+        h.changer_type_de_fond(&mut f, 1);
+        assert_eq!(f.source, Source::Image { chemin: PathBuf::new() });
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn theme_personnalise_lisible() {
+        let ctx = Context::default();
+        let mut a = Apparence::default();
+        a.couleurs = CouleursTheme { principale: 0xF4EBDD, secondaire: 0xFFFFFF };
+        let mut h = Habillage::new(&ctx, super::super::identite::BILAN, a, true);
+        assert_eq!(h.executer(&ctx, "apparence.theme.perso"), Some(Retour::Fait));
+        let p = *h.palette();
+        assert!(!h.sombre() && !p.dark, "couleurs claires : texte foncé");
+        assert_eq!(p.bg, super::super::hex(0xF4EBDD));
+        for fond in [p.bg, p.surface] {
+            assert!(couleur::contraste(p.text, fond) >= 4.5 && couleur::contraste(p.muted, fond) >= 4.5);
+        }
+        assert!(couleur::contraste(p.accent, p.surface) >= 3.0, "accent ajusté aux surfaces");
+        assert!(!h.couleurs_peu_lisibles());
+        // couleurs sombres : texte clair
+        h.apparence.couleurs = CouleursTheme { principale: 0x101820, secondaire: 0x1C2A36 };
+        image(&ctx, &mut h);
+        h.rafraichir(&ctx);
+        assert!(h.sombre() && h.palette().dark);
+        assert!(couleur::contraste(h.palette().text, h.palette().surface) >= 7.0);
+        // gris moyen sur les deux : signalé peu lisible
+        h.apparence.couleurs = CouleursTheme { principale: 0x777777, secondaire: 0x787878 };
+        assert!(h.couleurs_peu_lisibles());
+        // sauvegardé et partagé avec le thème ; retrouvé après un autre thème
+        assert_eq!(h.theme().couleurs, h.apparence.couleurs);
+        h.executer(&ctx, "apparence.theme.clair");
+        h.executer(&ctx, "apparence.theme.perso");
+        assert_eq!(h.apparence.couleurs.principale, 0x777777);
+        let b: Apparence = serde_json::from_str(&serde_json::to_string(&h.apparence).unwrap()).unwrap();
+        assert_eq!(b.theme, Some(ModeTheme::Perso));
+        assert_eq!(b.couleurs, h.apparence.couleurs);
     }
 }

@@ -123,7 +123,7 @@ struct Partage {
 
 /// Ce qui voyage dans un thème : tout sauf les fonds propres aux vues et la marque du partage.
 pub fn portable(a: &Apparence) -> Apparence {
-    Apparence { vues: Default::default(), partage_vu: 0, ..a.clone() }
+    Apparence { vues: Default::default(), derniers_fonds: Default::default(), partage_vu: 0, ..a.clone() }
 }
 
 /// Nom utilisable comme nom de fichier (lettres, chiffres, espace, `-`, `_`).
