@@ -161,11 +161,30 @@ pub struct Entree {
     pub nom: String,
     pub raccourci: Option<Raccourci>,
     pub defaut: Option<Raccourci>,
+    /// Raccourci enregistré qu'egui ne sait pas saisir (Win+…, Impr) : affiché tel quel et
+    /// gardé tant que l'utilisateur ne le remplace pas.
+    pub texte_libre: Option<String>,
 }
 
 impl Entree {
     pub fn new(id: impl Into<String>, nom: impl Into<String>, defaut: Option<Raccourci>) -> Entree {
-        Entree { id: id.into(), nom: nom.into(), raccourci: defaut, defaut }
+        Entree { id: id.into(), nom: nom.into(), raccourci: defaut, defaut, texte_libre: None }
+    }
+
+    /// Ligne relue depuis le texte enregistré par l'appli : un raccourci qu'egui ne sait pas
+    /// saisir (Win+…, Impr) reste affiché tel quel au lieu de « — ».
+    pub fn depuis_texte(id: impl Into<String>, nom: impl Into<String>, defaut: Option<Raccourci>, texte: &str) -> Entree {
+        let mut e = Entree::new(id, nom, defaut);
+        e.raccourci = Raccourci::lire(texte);
+        if e.raccourci.is_none() && !texte.trim().is_empty() {
+            e.texte_libre = Some(texte.trim().to_string());
+        }
+        e
+    }
+
+    /// Texte à enregistrer (`None` : aucun raccourci).
+    pub fn texte(&self) -> Option<String> {
+        self.raccourci.map(|r| r.texte()).or_else(|| self.texte_libre.clone())
     }
 }
 
@@ -181,7 +200,13 @@ pub enum Conflit {
 /// Conflits de la ligne `i` de `liste` pour l'appli `appli` (ses propres raccourcis globaux
 /// ne comptent pas : ils sont dans la liste).
 pub fn conflits(appli: &str, liste: &[Entree], i: usize) -> Vec<Conflit> {
-    let Some(r) = liste.get(i).and_then(|e| e.raccourci) else { return Vec::new() };
+    let Some(r) = liste.get(i).and_then(|e| e.raccourci) else {
+        // raccourci non saisissable (Win+…) : comparé en texte aux globaux et à la liste
+        let Some(t) = liste.get(i).and_then(|e| e.texte_libre.as_deref()) else { return Vec::new() };
+        let mut v: Vec<Conflit> = GLOBAUX.iter().filter(|g| g.appli != appli && g.touches.eq_ignore_ascii_case(t)).map(|g| Conflit::Global(*g)).collect();
+        v.extend(liste.iter().enumerate().filter(|(j, e)| *j != i && e.texte_libre.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(t))).map(|(j, _)| Conflit::Liste(j)));
+        return v;
+    };
     let mut v: Vec<Conflit> = conflit_global(appli, &r).map(|g| Conflit::Global(*g)).into_iter().collect();
     let t = r.texte();
     v.extend(liste.iter().enumerate().filter(|(j, e)| *j != i && e.raccourci.is_some_and(|o| o.texte() == t)).map(|(j, _)| Conflit::Liste(j)));
@@ -228,8 +253,9 @@ pub fn editeur(ui: &mut Ui, p: &Colors, id: egui::Id, appli: &str, liste: &mut [
     if let Some(i) = en_capture.filter(|&i| i < liste.len()) {
         if let Some(res) = capturer(ui.ctx()) {
             if let Some(r) = res {
-                if liste[i].raccourci != r {
+                if liste[i].raccourci != r || liste[i].texte_libre.is_some() {
                     liste[i].raccourci = r;
+                    liste[i].texte_libre = None;
                     change = Some(i);
                 }
             }
@@ -240,7 +266,7 @@ pub fn editeur(ui: &mut Ui, p: &Colors, id: egui::Id, appli: &str, liste: &mut [
         for i in 0..liste.len() {
             ui.label(&liste[i].nom);
             let capture = en_capture == Some(i);
-            let texte = if capture { tr!("Touches…").to_string() } else { liste[i].raccourci.map_or("—".to_string(), |r| crate::i18n::keys(&r.texte())) };
+            let texte = if capture { tr!("Touches…").to_string() } else { liste[i].texte().map_or("—".to_string(), |t| crate::i18n::keys(&t)) };
             let font = egui::FontId::proportional(crate::theme::taille::TEXTE);
             let g = ui.painter().layout_no_wrap(texte, font, if capture { p.accent } else { p.text });
             let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x.max(110.0) + 20.0, ui.spacing().interact_size.y.max(24.0)), Sense::click());
@@ -258,11 +284,12 @@ pub fn editeur(ui: &mut Ui, p: &Colors, id: egui::Id, appli: &str, liste: &mut [
                     let t: Vec<String> = c.iter().map(|c| decrire(c, liste)).collect();
                     resp.on_hover_text(t.join("\n"));
                 }
-                if liste[i].raccourci != liste[i].defaut {
+                if liste[i].raccourci != liste[i].defaut || liste[i].texte_libre.is_some() {
                     let (r, resp) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
                     icons::paint(ui.painter(), r.shrink(2.0), Icon::Refresh, if resp.hovered() { p.text } else { p.muted });
                     if resp.on_hover_text(tr!("Par défaut")).clicked() {
                         liste[i].raccourci = liste[i].defaut;
+                        liste[i].texte_libre = None;
                         change = Some(i);
                     }
                 }
@@ -291,6 +318,11 @@ mod tests {
         assert_eq!(Raccourci::lire("alt+shift+space").map(|r| r.texte()).as_deref(), Some("Alt+Maj+Espace"));
         assert_eq!(Raccourci::lire("Ctrl+Alt+↑").map(|r| r.touche), Some(Key::ArrowUp));
         assert_eq!(Raccourci::lire("Win+Alt+M"), None);
+        let e = Entree::depuis_texte("a", "A", None, "Win+Alt+M");
+        assert_eq!(e.texte().as_deref(), Some("Win+Alt+M"), "Win+… gardé tel quel");
+        assert!(matches!(conflits("Lanceur", &[e], 0).as_slice(), [Conflit::Global(g)] if g.appli == "Tube"));
+        assert_eq!(Entree::depuis_texte("b", "B", None, "Impr").texte().as_deref(), Some("Impr"));
+        assert_eq!(Entree::depuis_texte("c", "C", None, "Ctrl+Alt+C").texte_libre, None);
         assert_eq!(Raccourci::lire("Ctrl+"), None);
         // chaque raccourci global sans Win se relit et garde son texte
         for g in GLOBAUX.iter().filter(|g| !g.touches.starts_with("Win")) {

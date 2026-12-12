@@ -398,6 +398,10 @@ Rien de cassant : les anciens réglages `Apparence` se relisent tels quels (nouv
 
 API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_theme_jour, theme, exporter_theme, importer_theme, themes, partager_theme, set_dossier_socle, set_fichier_centre, reglages_fond, reglages_perso}`, `theme::perso` (`Densite`, `ModeNuit`, `ProfilNuit`, `polices_installees`, `exporter`, `lire_theme`, `partager`, `lire_partage`, `lire_niveau`), `ui::raccourcis` (`Raccourci`, `Entree`, `Conflit`, `GLOBAUX`, `conflits`, `editeur`).
 
+## 19. v0.3.1
+
+- Éditeur de raccourcis : `Entree::depuis_texte(id, nom, defaut, texte)` garde et affiche tel quel un raccourci qu'egui ne sait pas saisir (Win+…, Impr) au lieu de « — » ; `Entree::texte()` donne le texte à enregistrer ; conflits comparés en texte pour ces raccourcis. Remplacer `Entree { raccourci: Raccourci::lire(v), ..Entree::new(..) }` par `Entree::depuis_texte(..)` et enregistrer `e.texte()`.
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.
