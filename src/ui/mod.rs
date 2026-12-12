@@ -7,6 +7,7 @@
 
 pub mod bouton;
 mod palette;
+pub mod raccourcis;
 pub use bouton::Bouton;
 pub use palette::{Command, Palette, help_window};
 

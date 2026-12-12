@@ -196,12 +196,13 @@ Le socle porte la direction artistique commune aux 4 apps egui (document de dire
 - **Ajouts** : `Palette::seg_on()` (bouton actif du contrôle segmenté) et `clear_u32()` (vidage du tampon de rendu). Constantes `taille`, `arrondi` et `dim`.
 - **Icônes** : grille 24 × 24, trait 1,8 (au moins 1,2 px), couleur passée par l'app. Les icônes du lecteur gardent leur dessin. Celles de Tube aussi, agrandies pour avoir la même taille optique. Les nouvelles (fichiers, navigation, Vigie) suivent le même style : contour, coins arrondis, rares aplats.
 - **Habillage** (v0.2.0, feature `habillage`) : chaque appli a une **identité** (accent, icône, arrondi, densité, titres « affiche » en Segoe UI Black, fond de départ) pour que les applis ne se ressemblent plus. Fond au choix par appli ou par vue : image, dossier en diaporama, fond d'écran Windows, Windows Spotlight, uni. Panneaux en **verre** : le fond très flou et teinté juste assez pour le contraste. Accent tiré de l'image, de l'appli, ou choisi. Micro-animations de 150 ms (survol en fondu, clic immédiat, cartes qui se soulèvent), coupées sur demande ou si Windows demande moins d'animations. Inspirations : Ultimate (fond d'artwork flouté, accent par image, jaquettes qui se soulèvent), Files, Arc, Raycast, Mica/Acrylic, Liquid Glass. Maquettes : `C:\Dev\maquettes\`.
+- **Personnalisation** (v0.3.0, onglet Apparence et Ctrl+K, toutes les applis) : police installée et taille de tout le texte (85 – 130 %), densité Compacte / Normale / Aérée (`hab.ligne()`, `hab.densite()`), rayon des coins (`hab.arrondi()`), profil Nuit (thème, accent, assombrissement, teinte du verre) qui suit le niveau d'écran du Centre ou l'heure, thèmes exportés / importés / appliqués à toutes les applis, éditeur de raccourcis commun (`ui::raccourcis`) avec conflits contre les raccourcis globaux de l'écosystème. Libellés courts, icônes et infobulles, aucune ligne d'aide.
 - **Composants** : contrôle segmenté, modale sur fond assombri, palette Ctrl+K, liste d'autocomplétion (icône horloge pour l'historique), toasts dans la barre d'état (4 s, 8 s pour une erreur). La modale et les listes s'affichent sans fondu, dans la même image que l'action.
 
 ## 5. Conventions
 
 - Commentaires et textes en français ; chaque texte visible passe par `tr!` (anglais dans `lang/en.txt`, §6 « Traduction »). Erreurs : `Result<_, String>` lisible, jamais d'`unwrap` sur les E/S ni le réseau.
-- `unsafe` limité aux appels Win32 et COM : `instance.rs`, `testmode.rs`, `images/wic.rs`, `i18n.rs` (langue de Windows).
+- `unsafe` limité aux appels Win32 et COM : `instance.rs`, `testmode.rs`, `images/wic.rs`, `i18n.rs` (langue de Windows), `theme/perso.rs` (registre des polices, heure locale).
 - Dossiers : réglages et `crash.log` dans `%APPDATA%\<App>\`, caches dans `%LOCALAPPDATA%\<App>\` (miniatures : `miniatures\*.qoi`).
 - Instance unique : mutex `Local\<App>.Socle.Instance` + tube nommé `\\.\pipe\<App>-<utilisateur>-s<n° de session>-socle-v2`. Message : `SOCLE1\0arg1\0arg2…`.
 - Mise à jour : asset zip d'une release GitHub de l'app (suffixe configurable, par exemple `windows-x64.zip`), contenant l'exe. Drapeau de relance `--apres-maj` (l'ancien `--after-update` est reconnu), et `--retour-maj` après un retour arrière.
@@ -224,7 +225,7 @@ Le socle porte la direction artistique commune aux 4 apps egui (document de dire
 
 ## 6. Fonctionnalités (ce qui marche aujourd'hui)
 
-Testé par `cargo test --release --features full` (64 tests, 1 mesure ignorée par défaut) et `cargo bench --features full`.
+Testé par `cargo test --release --features full` (84 tests, 1 mesure ignorée par défaut) et `cargo bench --features full`.
 
 Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Windows 11. Les durées dépendent de la machine et de sa charge.
 
@@ -250,6 +251,7 @@ Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Window
   - **contraste vérifié** : l'opacité du verre garantit un contraste ≥ 4,5 (WCAG AA) au texte secondaire, mesuré au 99,5ᵉ centile le plus défavorable de l'image réelle (tests sur fond blanc, noir, ciel clair) ; l'accent tiré de l'image est rendu lisible (contraste ≥ 3) ;
   - **thème** Sombre / Clair / Comme Windows (v0.2.1), suivi en direct de Windows en mode Auto, thème de départ par identité ;
   - **transparence choisie** jusqu'à 0 % (`Fond::exact`, avertissement si le texte devient peu lisible), **verre clair translucide** (contraste 3 visé pour le texte secondaire en clair), **teinte du verre par appli**, **calques imposés** par l'appli (capture floutée) — v0.2.2 ;
+  - **personnalisation** (v0.3.0) : police (liste lue dans le registre à l'ouverture de la liste, seule la police choisie est chargée), taille du texte par `FontTweak::scale` (tout le texte suit, même les `FontId` fixes ; vérifié par test : +10 % de largeur pour 110 %), densité et coins appliqués aux styles egui (base de l'appli gardée), profil Nuit, thèmes en JSON (`%APPDATA%\Socle\themes`), thème partagé `%APPDATA%\Socle\theme-partage.json` et niveau du Centre `%LOCALAPPDATA%\Centre\niveau-ecran.txt` lus à la 1re image puis au plus toutes les 5 s pendant le dessin (date du fichier, aucune minuterie). **Coût** quand rien n'est personnalisé : aucune police lue, styles intacts, une lecture de métadonnée à la 1re image ; `Habillage::new` 0,06 à 0,08 ms ; au repos : 0 ms de CPU sur 2 s et aucune image redemandée (maquette `socle-apparence-perso`, onglet complet ouvert, profil Nuit en Auto) ;
   - onglet **Apparence** commun (`reglages`), commandes Ctrl+K (`commandes`, `executer`), glisser-déposer d'une image ou d'un dossier (`gerer_depot`, `depot`), fond propre à une vue, réglages `Apparence` relus depuis un fichier vide ou ancien.
 - **Utilitaires** :
   - réglages : `.tmp` unique par écriture, `sync_all` avant le renommage, fichier abîmé gardé en `.bad`, enregistrement différé `Saver` avec `flush` à la fermeture et erreurs remontées (`take_error`) ;

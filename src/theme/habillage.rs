@@ -18,6 +18,7 @@
 
 use super::fond::{self, Calques, Fond, Source, Teintes, Zone};
 use super::identite::Identite;
+use super::perso::{self, Densite, ModeNuit, Niveau, ProfilNuit};
 use super::{Palette, anim, couleur};
 use crate::Cancel;
 use crate::icons::Icon;
@@ -67,11 +68,33 @@ pub struct Apparence {
     pub theme: Option<ModeTheme>,
     /// Micro-animations (coupées de toute façon si Windows demande moins d'animations).
     pub animations: bool,
+    /// Famille de police installée (registre de Windows) ; `None` = Segoe UI.
+    pub police: Option<String>,
+    /// Taille de tout le texte (0,85 à 1,3), appliquée aux polices elles-mêmes.
+    pub taille_texte: f32,
+    pub densite: Densite,
+    /// Rayon des coins ; `None` = celui de l'identité de l'appli.
+    pub arrondi: Option<u8>,
+    pub nuit: ProfilNuit,
+    /// Horodatage du dernier thème partagé adopté (`%APPDATA%\Socle\theme-partage.json`).
+    pub partage_vu: u64,
 }
 
 impl Default for Apparence {
     fn default() -> Self {
-        Apparence { fond: None, vues: BTreeMap::new(), accent: ModeAccent::Image, theme: None, animations: true }
+        Apparence {
+            fond: None,
+            vues: BTreeMap::new(),
+            accent: ModeAccent::Image,
+            theme: None,
+            animations: true,
+            police: None,
+            taille_texte: 1.0,
+            densite: Densite::Normale,
+            arrondi: None,
+            nuit: ProfilNuit::default(),
+            partage_vu: 0,
+        }
     }
 }
 
@@ -119,6 +142,26 @@ pub struct Habillage {
     cache: String,
     /// Calques fournis par l'appli (capture d'écran floutée…) : ils remplacent le fond réglé.
     impose: bool,
+    /// Prochaine lecture du thème partagé et du niveau du Centre (`None` : à la 1re image).
+    verif: Option<Instant>,
+    /// `%APPDATA%\Socle` (thèmes, thème partagé).
+    dossier_socle: PathBuf,
+    /// `%LOCALAPPDATA%\Centre\niveau-ecran.txt`.
+    fichier_centre: PathBuf,
+    /// Date et taille du thème partagé à la dernière lecture.
+    partage_date: Option<(SystemTime, u64)>,
+    /// Résultat de la dernière vérification en mode Nuit « Auto ».
+    nuit_auto: bool,
+    /// Police et taille du texte installées dans egui.
+    polices: (Option<String>, f32),
+    /// Espacements de l'appli avant la densité.
+    espacement: Option<egui::style::Spacing>,
+    /// Polices installées (lues à l'ouverture de la liste).
+    liste_polices: Option<Vec<(String, PathBuf)>>,
+    themes: Option<Vec<(String, PathBuf)>>,
+    nom_theme: String,
+    chemin_theme: String,
+    message: Option<Result<String, String>>,
 }
 
 fn id_zones() -> Id {
@@ -155,6 +198,18 @@ impl Habillage {
             visuels_image: None,
             cache: identite.id.to_string(),
             impose: false,
+            verif: None,
+            dossier_socle: if cfg!(test) { std::env::temp_dir().join("socle-test-sans-partage") } else { perso::dossier_socle() },
+            fichier_centre: if cfg!(test) { std::env::temp_dir().join("socle-test-sans-centre.txt") } else { perso::fichier_centre() },
+            partage_date: None,
+            nuit_auto: false,
+            polices: (None, 1.0),
+            espacement: None,
+            liste_polices: None,
+            themes: None,
+            nom_theme: String::new(),
+            chemin_theme: String::new(),
+            message: None,
         };
         h.sombre = h.theme_voulu(ctx);
         h.pal = h.palette_base();
@@ -168,6 +223,63 @@ impl Habillage {
         self.cache = nom.to_string();
     }
 
+    /// Dossier des thèmes et du thème partagé (`%APPDATA%\Socle` par défaut) : tests et
+    /// maquettes en donnent un autre.
+    pub fn set_dossier_socle(&mut self, d: PathBuf) {
+        self.dossier_socle = d;
+        self.verif = None;
+    }
+
+    /// Fichier du niveau d'écran du Centre (`%LOCALAPPDATA%\Centre\niveau-ecran.txt`).
+    pub fn set_fichier_centre(&mut self, f: PathBuf) {
+        self.fichier_centre = f;
+        self.verif = None;
+    }
+
+    /// Facteur de densité (0,8 compacte, 1 normale, 1,25 aérée).
+    pub fn densite(&self) -> f32 {
+        self.apparence.densite.facteur()
+    }
+
+    /// Hauteur d'une ligne de liste : celle de l'identité × densité.
+    pub fn ligne(&self) -> f32 {
+        (self.identite.perso.ligne * self.densite()).round()
+    }
+
+    /// Rayon des coins des cartes et panneaux (choix de l'utilisateur, sinon l'identité).
+    pub fn arrondi(&self) -> u8 {
+        self.apparence.arrondi.unwrap_or(self.identite.perso.arrondi)
+    }
+
+    /// Le profil Nuit est en vigueur.
+    pub fn nuit(&self) -> bool {
+        match self.apparence.nuit.mode {
+            ModeNuit::Jour => false,
+            ModeNuit::Nuit => true,
+            ModeNuit::Auto => self.nuit_auto,
+        }
+    }
+
+    fn mode_accent(&self) -> ModeAccent {
+        match self.apparence.nuit.accent {
+            Some(a) if self.nuit() => a,
+            _ => self.apparence.accent,
+        }
+    }
+
+    /// Fond dessiné : celui de la vue, assombri et reteinté par le profil Nuit.
+    pub fn fond_affiche(&self) -> Fond {
+        let mut f = self.fond_actif();
+        if self.nuit() {
+            let n = &self.apparence.nuit;
+            f.voile = (f.voile + n.voile).min(0.95);
+            if let Some(v) = n.verre {
+                (f.verre, f.exact) = (v, true);
+            }
+        }
+        f
+    }
+
     /// Couleurs à utiliser cette image (accent et surfaces adaptés au fond).
     pub fn palette(&self) -> &Palette {
         &self.pal
@@ -179,6 +291,11 @@ impl Habillage {
 
     /// Mode de thème en vigueur (choix de l'utilisateur, sinon celui de l'identité).
     pub fn mode_theme(&self) -> ModeTheme {
+        if self.nuit() { self.apparence.nuit.theme } else { self.mode_theme_jour() }
+    }
+
+    /// Mode de thème de jour (hors profil Nuit).
+    pub fn mode_theme_jour(&self) -> ModeTheme {
         self.apparence.theme.unwrap_or(self.identite.perso.theme)
     }
 
@@ -230,12 +347,12 @@ impl Habillage {
     /// Opacité du verre calculée pour la lisibilité (point de départ du curseur quand
     /// l'utilisateur prend la main).
     fn opacite_auto(&self) -> Option<f32> {
-        self.calques.as_ref().map(|c| c.voile_min.max(self.fond_actif().verre).clamp(0.0, 1.0))
+        self.calques.as_ref().map(|c| c.voile_min.max(self.fond_affiche().verre).clamp(0.0, 1.0))
     }
 
     /// Verre presque invisible (teinte imposée sous 15 %) : boutons sans fond, texte détouré.
     pub fn verre_invisible(&self) -> bool {
-        let f = self.fond_actif();
+        let f = self.fond_affiche();
         f.exact && f.verre < 0.15
     }
 
@@ -346,13 +463,145 @@ impl Habillage {
         Teintes { fond: p.bg, verre, texte: p.muted }
     }
 
+    /// Arrondis des visuels egui et espacements selon la densité. Ne touche à rien tant que
+    /// l'utilisateur n'a rien changé.
+    fn disposition(&mut self, ctx: &Context) {
+        if let Some(a) = self.apparence.arrondi {
+            let (w, m, f) = (CornerRadius::same(a / 2), CornerRadius::same((a as u16 * 2 / 3) as u8), CornerRadius::same((a as u16 * 5 / 6) as u8));
+            ctx.all_styles_mut(|s| {
+                let v = &mut s.visuals;
+                for st in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+                    st.corner_radius = w;
+                }
+                (v.menu_corner_radius, v.window_corner_radius) = (m, f);
+            });
+        }
+        let d = self.apparence.densite;
+        if d == Densite::Normale && self.espacement.is_none() {
+            return;
+        }
+        let base = self.espacement.get_or_insert_with(|| ctx.style_of(ctx.theme()).spacing.clone()).clone();
+        let k = d.facteur();
+        ctx.all_styles_mut(|s| {
+            let sp = &mut s.spacing;
+            sp.item_spacing = (base.item_spacing * k).round();
+            sp.button_padding = (base.button_padding * k).round();
+            sp.interact_size = egui::vec2(base.interact_size.x, (base.interact_size.y * k).round());
+            sp.indent = (base.indent * k).round();
+        });
+        if d == Densite::Normale {
+            self.espacement = None;
+        }
+    }
+
+    /// Installe la police choisie et la taille du texte (seulement quand elles changent : la
+    /// police n'est lue sur disque qu'à ce moment).
+    fn polices(&mut self, ctx: &Context) {
+        if self.apparence.police == self.polices.0 && self.apparence.taille_texte == self.polices.1 {
+            return;
+        }
+        let taille = self.apparence.taille_texte.clamp(0.85, 1.3);
+        let rapport = taille / self.polices.1;
+        let fd = self.apparence.police.as_deref().and_then(perso::chemin_police).and_then(|p| std::fs::read(p).ok()).map(egui::FontData::from_owned);
+        let mut defs = ctx.fonts(|f| f.definitions().clone());
+        perso::ajuster_polices(&mut defs, fd, rapport, taille);
+        ctx.set_fonts(defs);
+        self.polices = (self.apparence.police.clone(), taille);
+        self.apparence.taille_texte = taille;
+    }
+
+    /// Thème partagé et niveau du Centre : à la 1re image puis au plus toutes les 5 s, et
+    /// seulement pendant que l'appli dessine (aucune minuterie).
+    fn verifier(&mut self, ctx: &Context) {
+        let maintenant = Instant::now();
+        if self.verif.is_some_and(|t| maintenant < t) {
+            return;
+        }
+        self.verif = Some(maintenant + Duration::from_secs(5));
+        let d = std::fs::metadata(self.dossier_socle.join(perso::FICHIER_PARTAGE)).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        if d != self.partage_date {
+            self.partage_date = d;
+            if d.is_some()
+                && let Some((h, t)) = perso::lire_partage(&self.dossier_socle)
+                && h > self.apparence.partage_vu
+            {
+                self.adopter(ctx, t, Some(h));
+            }
+        }
+        if self.apparence.nuit.mode == ModeNuit::Auto {
+            let n = if self.apparence.nuit.suivre_centre {
+                // fichier d'une ligne : le lire coûte autant que sa date (et la date d'un fichier
+                // réécrit dans la même milliseconde ne change pas toujours)
+                let niveau = std::fs::read_to_string(&self.fichier_centre).ok().and_then(|s| perso::lire_niveau(&s));
+                niveau.map_or_else(perso::heure_de_nuit, |n| n != Niveau::Jour)
+            } else {
+                perso::heure_de_nuit()
+            };
+            if n != self.nuit_auto {
+                self.nuit_auto = n;
+                self.rafraichir(ctx);
+            }
+        }
+    }
+
+    /// Thème et visuels recalculés après un changement qui peut toucher au thème.
+    fn rafraichir(&mut self, ctx: &Context) {
+        self.sombre = self.theme_voulu(ctx);
+        self.appliquer(ctx);
+        ctx.request_repaint();
+    }
+
+    /// Prend un thème (importé ou partagé) en gardant les fonds propres aux vues.
+    fn adopter(&mut self, ctx: &Context, t: Apparence, partage: Option<u64>) {
+        let vues = std::mem::take(&mut self.apparence.vues);
+        let vu = partage.unwrap_or(self.apparence.partage_vu);
+        self.apparence = Apparence { vues, partage_vu: vu, ..t };
+        self.modifie = true;
+        self.verif = None;
+        self.rafraichir(ctx);
+    }
+
+    /// Thème courant (sans les fonds propres aux vues).
+    pub fn theme(&self) -> Apparence {
+        perso::portable(&self.apparence)
+    }
+
+    /// Exporte le thème dans `%APPDATA%\Socle\themes\<nom>.json`.
+    pub fn exporter_theme(&mut self, nom: &str) -> Result<PathBuf, String> {
+        let p = perso::exporter(&self.dossier_socle, nom, &self.apparence)?;
+        self.themes = None;
+        Ok(p)
+    }
+
+    /// Importe un thème (fichier `.json`) ; les fonds propres aux vues sont gardés.
+    pub fn importer_theme(&mut self, ctx: &Context, chemin: &std::path::Path) -> Result<(), String> {
+        let t = perso::lire_theme(chemin)?;
+        self.adopter(ctx, t, None);
+        Ok(())
+    }
+
+    /// Thèmes exportés (nom, fichier), lus une fois puis gardés.
+    pub fn themes(&mut self) -> &[(String, PathBuf)] {
+        let d = &self.dossier_socle;
+        self.themes.get_or_insert_with(|| perso::themes(d))
+    }
+
+    /// « Appliquer à toutes mes applis » : écrit `%APPDATA%\Socle\theme-partage.json`, que
+    /// chaque appli adopte à sa prochaine image (au plus 5 s après).
+    pub fn partager_theme(&mut self) -> Result<(), String> {
+        let h = perso::partager(&self.dossier_socle, &self.apparence, self.apparence.partage_vu)?;
+        self.apparence.partage_vu = h;
+        self.modifie = true;
+        Ok(())
+    }
+
     /// Recalcule la palette et les visuels egui (accent, surfaces translucides sur image).
     fn appliquer(&mut self, ctx: &Context) {
         let base = self.palette_base();
         let mut p = base;
         p.popup = base.surface;
         let image = self.avec_image();
-        let accent = match self.apparence.accent {
+        let accent = match self.mode_accent() {
             ModeAccent::Perso(v) => couleur::accent_lisible(super::hex(v), base.surface),
             ModeAccent::Image => self.calques.as_ref().filter(|_| image).and_then(|c| c.accent).unwrap_or(self.identite.accent(self.sombre)),
             ModeAccent::Appli => self.identite.accent(self.sombre),
@@ -361,7 +610,7 @@ impl Habillage {
         p.on_accent = if couleur::contraste(Color32::WHITE, accent) >= couleur::contraste(hex_noir(), accent) { Color32::WHITE } else { hex_noir() };
         p.sel_bg = super::blend(base.surface, accent, if self.sombre { 0.30 } else { 0.22 });
         if image {
-            let f = self.fond_actif();
+            let f = self.fond_affiche();
             let a = if f.exact { f.verre.clamp(0.0, 1.0) } else { self.calques.as_ref().map_or(0.6, |c| c.voile_min).max(0.55) };
             // surfaces translucides : un panneau qui n'est pas en verre reste lisible
             p.bg = Color32::TRANSPARENT;
@@ -392,6 +641,7 @@ impl Habillage {
                 s.visuals.extreme_bg_color = base.code.gamma_multiply(0.7);
             });
         }
+        self.disposition(ctx);
         anim::regler(ctx, self.apparence.animations && !anim::windows_reduit());
         self.visuels_image = Some(image);
         self.apercu = None;
@@ -401,6 +651,8 @@ impl Habillage {
     /// zones de verre de l'image précédente, avance le diaporama.
     pub fn debut(&mut self, ctx: &Context) {
         ctx.data_mut(|d| d.remove::<Vec<(Rect, f32)>>(id_zones()));
+        self.verifier(ctx);
+        self.polices(ctx);
         let voulu = self.theme_voulu(ctx);
         if voulu != self.sombre {
             self.set_sombre(ctx, voulu);
@@ -440,7 +692,7 @@ impl Habillage {
 
     /// Cadre d'un panneau : verre (transparent, liseré clair) sur image, surface sinon.
     pub fn cadre(&self) -> Frame {
-        let r = CornerRadius::same(self.identite.perso.arrondi);
+        let r = CornerRadius::same(self.arrondi());
         if self.avec_image() {
             let reflet = if self.sombre { Color32::WHITE.gamma_multiply(0.16) } else { Color32::WHITE.gamma_multiply(0.7) };
             Frame::new().fill(Color32::TRANSPARENT).stroke(Stroke::new(1.0, reflet)).corner_radius(r)
@@ -453,7 +705,7 @@ impl Habillage {
     /// Panneau de verre : [`cadre`](Self::cadre) + zone de verre déclarée.
     pub fn panneau<R>(&self, ui: &mut Ui, marge: Margin, f: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
         let r = self.cadre().inner_margin(marge).show(ui, f);
-        self.marquer(ui.ctx(), r.response.rect, self.identite.perso.arrondi as f32);
+        self.marquer(ui.ctx(), r.response.rect, self.arrondi() as f32);
         r
     }
 
@@ -474,7 +726,7 @@ impl Habillage {
                 return;
             }
         }
-        let fond = self.fond_actif();
+        let fond = self.fond_affiche();
         if fond.source.est_uni() {
             if self.calques.is_some() {
                 self.calques = None;
@@ -599,6 +851,16 @@ impl Habillage {
             Command::new("apparence.theme.clair", tr!("Thème : clair")).group(g).icon(Icon::Sun),
             Command::new("apparence.theme.auto", tr!("Thème : comme Windows")).group(g).icon(Icon::Settings),
             Command::new("apparence.animations", tr!("Animations : activer / couper")).group(g).icon(Icon::Bolt),
+            Command::new("apparence.texte.plus", tr!("Texte : plus grand")).group(g).icon(Icon::Plus),
+            Command::new("apparence.texte.moins", tr!("Texte : plus petit")).group(g).icon(Icon::Resize),
+            Command::new("apparence.texte.normal", tr!("Texte : taille normale")).group(g).icon(Icon::Reset),
+            Command::new("apparence.densite.compacte", tr!("Densité : compacte")).group(g).icon(Icon::ListView),
+            Command::new("apparence.densite.normale", tr!("Densité : normale")).group(g).icon(Icon::ListView),
+            Command::new("apparence.densite.aeree", tr!("Densité : aérée")).group(g).icon(Icon::ListView),
+            Command::new("apparence.nuit.jour", tr!("Profil : jour")).group(g).icon(Icon::Sun),
+            Command::new("apparence.nuit.nuit", tr!("Profil : nuit")).group(g).icon(Icon::Moon),
+            Command::new("apparence.nuit.auto", tr!("Profil : automatique")).group(g).icon(Icon::Clock),
+            Command::new("apparence.partager", tr!("Appliquer à toutes mes applis")).group(g).icon(Icon::Upload),
         ]
     }
 
@@ -655,6 +917,41 @@ impl Habillage {
                 self.modifie = true;
                 self.appliquer(ctx);
             }
+            "apparence.texte.plus" | "apparence.texte.moins" | "apparence.texte.normal" => {
+                let t = self.apparence.taille_texte;
+                self.apparence.taille_texte = match id {
+                    "apparence.texte.plus" => ((t + 0.05) * 100.0).round() / 100.0,
+                    "apparence.texte.moins" => ((t - 0.05) * 100.0).round() / 100.0,
+                    _ => 1.0,
+                }
+                .clamp(0.85, 1.3);
+                self.modifie = true;
+                ctx.request_repaint();
+            }
+            "apparence.densite.compacte" | "apparence.densite.normale" | "apparence.densite.aeree" => {
+                self.apparence.densite = match id {
+                    "apparence.densite.compacte" => Densite::Compacte,
+                    "apparence.densite.aeree" => Densite::Aeree,
+                    _ => Densite::Normale,
+                };
+                self.modifie = true;
+                self.rafraichir(ctx);
+            }
+            "apparence.nuit.jour" | "apparence.nuit.nuit" | "apparence.nuit.auto" => {
+                self.apparence.nuit.mode = match id {
+                    "apparence.nuit.nuit" => ModeNuit::Nuit,
+                    "apparence.nuit.auto" => ModeNuit::Auto,
+                    _ => ModeNuit::Jour,
+                };
+                self.modifie = true;
+                self.verif = None;
+                self.rafraichir(ctx);
+            }
+            "apparence.partager" => {
+                if let Err(e) = self.partager_theme() {
+                    self.message = Some(Err(e));
+                }
+            }
             _ => return None,
         }
         Some(Retour::Fait)
@@ -665,8 +962,17 @@ impl Habillage {
     // -----------------------------------------------------------------------------------------
 
     /// Contenu de l'onglet « Apparence » des réglages. Vrai si un réglage a changé (l'appli
-    /// enregistre). Accepte aussi une image déposée sur la fenêtre pendant qu'il est ouvert.
+    /// enregistre). Accepte aussi une image ou un thème `.json` déposé sur la fenêtre pendant
+    /// qu'il est ouvert.
     pub fn reglages(&mut self, ui: &mut Ui) -> bool {
+        let a = self.reglages_fond(ui);
+        ui.add_space(14.0);
+        let b = self.reglages_perso(ui);
+        a || b
+    }
+
+    /// Première moitié de l'onglet : thème, fond, accent, mouvement.
+    pub fn reglages_fond(&mut self, ui: &mut Ui) -> bool {
         let ctx = ui.ctx().clone();
         let p = self.pal;
         let avant = self.apparence.clone();
@@ -681,7 +987,7 @@ impl Habillage {
         // thème
         ui.label(egui::RichText::new(tr!("Thème")).size(super::taille::TITRE).strong());
         ui.add_space(4.0);
-        let mut t = match self.mode_theme() {
+        let mut t = match self.mode_theme_jour() {
             ModeTheme::Auto => 0,
             ModeTheme::Clair => 1,
             ModeTheme::Sombre => 2,
@@ -872,6 +1178,176 @@ impl Habillage {
         change || self.modifie
     }
 
+    /// Seconde moitié de l'onglet : texte, disposition, profil Nuit, thèmes.
+    pub fn reglages_perso(&mut self, ui: &mut Ui) -> bool {
+        let ctx = ui.ctx().clone();
+        let p = self.pal;
+        let avant = self.apparence.clone();
+        let json = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json"))));
+        if let Some(j) = json {
+            self.message = Some(self.importer_theme(&ctx, &j).map(|_| tr!("Thème importé").to_string()));
+        }
+        let titre = |ui: &mut Ui, t: &str| {
+            ui.label(egui::RichText::new(t).size(super::taille::TITRE).strong());
+            ui.add_space(4.0);
+        };
+
+        ui.spacing_mut().slider_width = (ui.available_width() - 240.0).clamp(120.0, 320.0);
+        titre(ui, tr!("Texte et disposition"));
+        egui::Grid::new("socle.apparence.texte").num_columns(2).spacing([18.0, 10.0]).show(ui, |ui| {
+            ui.label(tr!("Police"));
+            let nom = self.apparence.police.clone().unwrap_or_else(|| "Segoe UI".into());
+            egui::ComboBox::from_id_salt("socle.police").selected_text(nom).width(220.0).height(360.0).show_ui(ui, |ui| {
+                if ui.selectable_label(self.apparence.police.is_none(), "Segoe UI").clicked() {
+                    self.apparence.police = None;
+                }
+                // lue à la première ouverture seulement (registre, aucun fichier de police)
+                for (n, _) in self.liste_polices.get_or_insert_with(perso::polices_installees).iter().filter(|(n, _)| n != "Segoe UI") {
+                    if ui.selectable_label(self.apparence.police.as_deref() == Some(n), n).clicked() {
+                        self.apparence.police = Some(n.clone());
+                    }
+                }
+            });
+            ui.end_row();
+            ui.label(tr!("Taille du texte"));
+            ui.horizontal(|ui| {
+                let mut t = self.apparence.taille_texte;
+                if ui.add(egui::Slider::new(&mut t, 0.85..=1.3).step_by(0.05).custom_formatter(|x, _| format!("{:.0} %", x * 100.0))).changed() {
+                    self.apparence.taille_texte = t;
+                }
+                if (t - 1.0).abs() > 1e-3 && icone(ui, &p, Icon::Refresh, tr!("Par défaut")) {
+                    self.apparence.taille_texte = 1.0;
+                }
+            });
+            ui.end_row();
+            ui.label(tr!("Densité"));
+            let mut d = self.apparence.densite as usize;
+            if crate::ui::segmented(ui, &p, &mut d, &[(None, tr!("Compacte")), (None, tr!("Normale")), (None, tr!("Aérée"))]) {
+                self.apparence.densite = [Densite::Compacte, Densite::Normale, Densite::Aeree][d];
+            }
+            ui.end_row();
+            ui.label(tr!("Coins"));
+            ui.horizontal(|ui| {
+                let mut a = self.arrondi();
+                if ui.add(egui::Slider::new(&mut a, 0..=24).suffix(" px")).changed() {
+                    self.apparence.arrondi = Some(a);
+                }
+                if self.apparence.arrondi.is_some() && icone(ui, &p, Icon::Refresh, tr!("Par défaut")) {
+                    self.apparence.arrondi = None;
+                }
+            });
+            ui.end_row();
+        });
+
+        ui.add_space(14.0);
+        titre(ui, tr!("Nuit"));
+        ui.horizontal(|ui| {
+            let n = &mut self.apparence.nuit;
+            let mut m = n.mode as usize;
+            if crate::ui::segmented(ui, &p, &mut m, &[(Some(Icon::Sun), tr!("Jour")), (Some(Icon::Moon), tr!("Nuit")), (Some(Icon::Clock), tr!("Auto"))]) {
+                n.mode = [ModeNuit::Jour, ModeNuit::Nuit, ModeNuit::Auto][m];
+            }
+            if n.mode == ModeNuit::Auto {
+                ui.add_space(8.0);
+                ui.checkbox(&mut n.suivre_centre, tr!("Suivre le Centre")).on_hover_text(tr!("Soir ou Nuit dans le Centre ; sinon de 20 h à 7 h"));
+            }
+        });
+        ui.add_space(8.0);
+        let actif = self.apparence.nuit.mode != ModeNuit::Jour;
+        ui.add_enabled_ui(actif, |ui| {
+            egui::Grid::new("socle.apparence.nuit").num_columns(2).spacing([18.0, 10.0]).show(ui, |ui| {
+                let n = &mut self.apparence.nuit;
+                ui.label(tr!("Thème"));
+                let mut t = (n.theme != ModeTheme::Clair) as usize;
+                if crate::ui::segmented(ui, &p, &mut t, &[(Some(Icon::Sun), tr!("Clair")), (Some(Icon::Moon), tr!("Sombre"))]) {
+                    n.theme = if t == 0 { ModeTheme::Clair } else { ModeTheme::Sombre };
+                }
+                ui.end_row();
+                ui.label(tr!("Accent"));
+                ui.horizontal(|ui| {
+                    let mut propre = n.accent.is_some() as usize;
+                    if crate::ui::segmented(ui, &p, &mut propre, &[(None, tr!("Du jour")), (None, tr!("Choisi"))]) {
+                        n.accent = (propre == 1).then_some(ModeAccent::Perso(0xC97CF0));
+                    }
+                    if let Some(ModeAccent::Perso(v)) = &mut n.accent {
+                        let mut c = super::hex(*v);
+                        if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).changed() {
+                            *v = couleur_hex(c);
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.label(tr!("Assombrir"));
+                ui.add(egui::Slider::new(&mut n.voile, 0.0..=0.6).custom_formatter(|x, _| format!("+{:.0} %", x * 100.0)));
+                ui.end_row();
+                ui.label(tr!("Teinte du verre"));
+                ui.horizontal(|ui| {
+                    let mut propre = n.verre.is_some();
+                    if ui.checkbox(&mut propre, "").on_hover_text(tr!("Teinte propre à la nuit")).changed() {
+                        n.verre = propre.then_some(0.6);
+                    }
+                    if let Some(v) = &mut n.verre {
+                        ui.add(egui::Slider::new(v, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0} %", x * 100.0)));
+                    }
+                });
+                ui.end_row();
+            });
+        });
+
+        ui.add_space(14.0);
+        titre(ui, tr!("Thèmes"));
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.nom_theme).hint_text(tr!("Nom")).desired_width(170.0));
+            if icone(ui, &p, Icon::Save, tr!("Exporter")) && !self.nom_theme.trim().is_empty() {
+                let nom = self.nom_theme.clone();
+                self.message = Some(self.exporter_theme(&nom).map(|_| tr!("Exporté : {nom}", nom = perso::nom_de_fichier(&nom))));
+            }
+            ui.add_space(8.0);
+            if ui.add(egui::Button::new(tr!("Appliquer à toutes mes applis"))).on_hover_text(tr!("Chaque appli l'adopte à sa prochaine image")).clicked() {
+                self.message = Some(self.partager_theme().map(|_| tr!("Envoyé à toutes les applis").to_string()));
+            }
+        });
+        let liste = self.themes().to_vec();
+        if !liste.is_empty() {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                for (n, chemin) in &liste {
+                    if ui.button(n).on_hover_text(tr!("Appliquer")).clicked() {
+                        self.message = Some(self.importer_theme(&ctx, chemin).map(|_| tr!("Thème importé").to_string()));
+                    }
+                }
+            });
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut self.chemin_theme).hint_text(tr!("Chemin d'un thème .json, ou le glisser ici")).desired_width(330.0));
+            let entree = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (icone(ui, &p, Icon::Open, tr!("Importer")) || entree) && !self.chemin_theme.trim().is_empty() {
+                let c = PathBuf::from(self.chemin_theme.trim().trim_matches('"'));
+                self.message = Some(self.importer_theme(&ctx, &c).map(|_| tr!("Thème importé").to_string()));
+            }
+        });
+        match &self.message {
+            Some(Ok(m)) => {
+                ui.colored_label(p.add, m);
+            }
+            Some(Err(e)) => {
+                ui.colored_label(p.del, e);
+            }
+            None => {}
+        }
+
+        let change = self.apparence != avant;
+        if change {
+            if self.apparence.nuit != avant.nuit {
+                self.verif = None;
+            }
+            self.modifie = true;
+            self.rafraichir(&ctx);
+        }
+        change || self.modifie
+    }
+
     fn dessiner_apercu(&mut self, ui: &Ui, r: Rect) {
         let p = self.pal;
         let rad = CornerRadius::same(10);
@@ -958,6 +1434,13 @@ fn zones(ctx: &Context) -> Vec<Zone> {
         .into_iter()
         .map(|(r, a)| Zone { x0: (r.min.x * ppp).round() as i32, y0: (r.min.y * ppp).round() as i32, x1: (r.max.x * ppp).round() as i32, y1: (r.max.y * ppp).round() as i32, r: (a * ppp).round() as i32 })
         .collect()
+}
+
+/// Petit bouton icône avec infobulle (vrai au clic).
+fn icone(ui: &mut Ui, p: &Palette, ic: Icon, aide: &str) -> bool {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
+    crate::icons::paint(ui.painter(), r.shrink(3.0), ic, if resp.hovered() { p.text } else { p.muted });
+    resp.on_hover_text(aide).clicked()
 }
 
 fn hex_noir() -> Color32 {
@@ -1068,6 +1551,161 @@ mod tests {
         let egui::Shape::Text(t) = &shapes[0].shape else { panic!() };
         let cs: Vec<u8> = t.galley.rows[0].row.visuals.mesh.vertices.iter().map(|v| v.color.r()).collect();
         assert!(cs.first().is_some_and(|&r| r > 0) && cs.last() == Some(&0), "contour par portion : {cs:?}");
+    }
+
+    #[test]
+    fn anciens_reglages_relus() {
+        // fichier de la v0.2.6 : tous les nouveaux champs prennent leur valeur par défaut
+        let v026 = r#"{"fond":null,"vues":{},"accent":{"perso":16739226},"theme":"sombre","animations":false}"#;
+        let a: Apparence = serde_json::from_str(v026).unwrap();
+        assert_eq!(a, Apparence { accent: ModeAccent::Perso(0xFF6B9A), theme: Some(ModeTheme::Sombre), animations: false, ..Apparence::default() });
+        assert_eq!((a.taille_texte, a.densite, a.arrondi, a.police.clone(), a.partage_vu), (1.0, Densite::Normale, None, None, 0));
+        assert_eq!(a.nuit.mode, ModeNuit::Jour, "profil Nuit coupé par défaut");
+        let b = Apparence { densite: Densite::Aeree, arrondi: Some(3), taille_texte: 1.15, nuit: ProfilNuit { mode: ModeNuit::Auto, verre: Some(0.4), ..Default::default() }, ..a };
+        assert_eq!(serde_json::from_str::<Apparence>(&serde_json::to_string(&b).unwrap()).unwrap(), b);
+    }
+
+    #[test]
+    fn densite_et_arrondi_appliques() {
+        let ctx = Context::default();
+        let base = ctx.style_of(ctx.theme()).spacing.clone();
+        let mut h = Habillage::new(&ctx, super::super::identite::EXPLORATEUR, Apparence::default(), true);
+        assert_eq!(ctx.style_of(ctx.theme()).spacing.item_spacing, base.item_spacing, "normale : rien ne change");
+        assert_eq!((h.ligne(), h.arrondi()), (30.0, 12));
+        assert_eq!(h.executer(&ctx, "apparence.densite.compacte"), Some(Retour::Fait));
+        let sp = ctx.style_of(ctx.theme()).spacing.clone();
+        assert_eq!(sp.item_spacing, (base.item_spacing * 0.8).round());
+        assert_eq!(sp.interact_size.y, (base.interact_size.y * 0.8).round());
+        assert_eq!(h.ligne(), 24.0);
+        h.executer(&ctx, "apparence.densite.aeree");
+        assert_eq!(ctx.style_of(ctx.theme()).spacing.item_spacing, (base.item_spacing * 1.25).round(), "toujours depuis la base");
+        h.executer(&ctx, "apparence.densite.normale");
+        assert_eq!(ctx.style_of(ctx.theme()).spacing.item_spacing, base.item_spacing, "base rendue");
+        h.apparence.arrondi = Some(20);
+        h.appliquer(&ctx);
+        assert_eq!(h.arrondi(), 20);
+        assert_eq!(h.cadre().corner_radius, CornerRadius::same(20));
+        let v = ctx.style_of(ctx.theme()).visuals.clone();
+        assert_eq!((v.widgets.inactive.corner_radius, v.window_corner_radius), (CornerRadius::same(10), CornerRadius::same(16)));
+        h.apparence.arrondi = None;
+        h.appliquer(&ctx);
+        assert_eq!(ctx.style_of(ctx.theme()).visuals.widgets.inactive.corner_radius, CornerRadius::same(6));
+    }
+
+    #[test]
+    fn taille_du_texte_sur_tout_le_texte() {
+        let ctx = Context::default();
+        super::super::install_fonts(&ctx);
+        let mut h = Habillage::new(&ctx, super::super::identite::EXPLORATEUR, Apparence::default(), true);
+        let largeur = |ctx: &Context, h: &mut Habillage| {
+            let mut w = 0.0;
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(Default::default(), |ui| {
+                    h.debut(ui.ctx());
+                    // FontId fixe, comme les applis qui peignent elles-mêmes
+                    w = ui.painter().layout_no_wrap("Bonjour tout le monde".into(), egui::FontId::proportional(14.0), Color32::WHITE).size().x;
+                });
+                out.textures_delta.clear();
+            }
+            w
+        };
+        let w1 = largeur(&ctx, &mut h);
+        h.executer(&ctx, "apparence.texte.plus");
+        h.executer(&ctx, "apparence.texte.plus");
+        assert!((h.apparence.taille_texte - 1.1).abs() < 1e-6);
+        let w2 = largeur(&ctx, &mut h);
+        assert!((w2 / w1 - 1.1).abs() < 0.04, "{w1} → {w2}");
+        h.executer(&ctx, "apparence.texte.normal");
+        let w3 = largeur(&ctx, &mut h);
+        assert!((w3 - w1).abs() < 0.5, "{w1} → {w3}");
+    }
+
+    fn dossier(nom: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("socle-test-hab-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn image(ctx: &Context, h: &mut Habillage) {
+        let mut out = ctx.run_ui(Default::default(), |ui| h.debut(ui.ctx()));
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn theme_partage_adopte() {
+        let d = dossier("partage");
+        let ctx = Context::default();
+        let mut a = Habillage::new(&ctx, super::super::identite::EXPLORATEUR, Apparence::default(), true);
+        a.set_dossier_socle(d.clone());
+        let mut b = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence::default(), true);
+        b.set_dossier_socle(d.clone());
+        b.apparence.vues.insert("dev".into(), Fond::default());
+        image(&ctx, &mut b);
+        assert!(!b.modifie(), "rien de partagé : rien ne change");
+        a.apparence.densite = Densite::Compacte;
+        a.apparence.accent = ModeAccent::Perso(0x3EE6A8);
+        a.partager_theme().unwrap();
+        let h = a.apparence.partage_vu;
+        assert!(h > 0);
+        image(&ctx, &mut a);
+        assert_eq!(a.apparence.densite, Densite::Compacte, "l'appli qui partage ne se relit pas");
+        image(&ctx, &mut b);
+        assert_eq!(b.apparence.densite, Densite::Normale, "pas avant 5 s");
+        b.verif = None;
+        image(&ctx, &mut b);
+        assert_eq!((b.apparence.densite, b.apparence.accent, b.apparence.partage_vu), (Densite::Compacte, ModeAccent::Perso(0x3EE6A8), h));
+        assert!(b.apparence.vues.contains_key("dev"), "fonds de vue gardés");
+        assert!(b.modifie());
+        // déjà vu : un nouveau démarrage ne l'adopte pas une 2e fois
+        let mut c = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence { partage_vu: h, ..Apparence::default() }, true);
+        c.set_dossier_socle(d.clone());
+        image(&ctx, &mut c);
+        assert_eq!(c.apparence.densite, Densite::Normale);
+        // export puis import
+        let p = a.exporter_theme("compact").unwrap();
+        assert_eq!(a.themes().len(), 1);
+        c.importer_theme(&ctx, &p).unwrap();
+        assert_eq!((c.apparence.densite, c.apparence.partage_vu), (Densite::Compacte, h));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn profil_nuit_selon_le_centre() {
+        let d = dossier("centre");
+        let f = d.join("niveau-ecran.txt");
+        let ctx = Context::default();
+        let nuit = ProfilNuit { mode: ModeNuit::Auto, suivre_centre: true, theme: ModeTheme::Sombre, accent: Some(ModeAccent::Perso(0xC97CF0)), voile: 0.3, verre: Some(0.7) };
+        let app = Apparence { theme: Some(ModeTheme::Clair), fond: Some(Fond { voile: 0.2, ..Fond::default() }), nuit, ..Apparence::default() };
+        let mut h = Habillage::new(&ctx, super::super::identite::EXPLORATEUR, app, false);
+        h.set_fichier_centre(f.clone());
+        std::fs::write(&f, "jour\n").unwrap();
+        image(&ctx, &mut h);
+        assert!(!h.nuit() && !h.sombre(), "jour : thème clair du jour");
+        std::fs::write(&f, "soir\n").unwrap();
+        h.verif = None;
+        image(&ctx, &mut h);
+        assert!(h.nuit() && h.sombre(), "soir : profil Nuit (sombre)");
+        assert_eq!(h.palette().accent, couleur::accent_lisible(super::super::hex(0xC97CF0), h.palette_base().surface));
+        let fa = h.fond_affiche();
+        assert!((fa.voile - 0.5).abs() < 1e-6 && fa.exact && fa.verre == 0.7);
+        assert_eq!(h.fond_actif().voile, 0.2, "le réglage du jour n'est pas touché");
+        std::fs::write(&f, "nuit").unwrap();
+        h.verif = None;
+        image(&ctx, &mut h);
+        assert!(h.nuit());
+        std::fs::write(&f, "jour").unwrap();
+        image(&ctx, &mut h);
+        assert!(h.nuit(), "relu au plus toutes les 5 s");
+        h.verif = None;
+        image(&ctx, &mut h);
+        assert!(!h.nuit() && !h.sombre());
+        // choix manuel
+        h.executer(&ctx, "apparence.nuit.nuit");
+        assert!(h.nuit() && h.sombre());
+        h.executer(&ctx, "apparence.nuit.jour");
+        assert!(!h.nuit() && !h.sombre());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

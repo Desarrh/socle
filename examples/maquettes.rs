@@ -163,6 +163,15 @@ fn catalogue() -> Vec<Maquette> {
             survol: None,
             dessin: apparence,
         },
+        Maquette {
+            nom: "socle-apparence-perso",
+            appli: identite::EXPLORATEUR,
+            sombre: true,
+            fond: image(wall("ThemeA", "img23.jpg"), 0.45, 0.2, 0.5, [0.5, 0.6]),
+            accent: ModeAccent::Image,
+            survol: None,
+            dessin: apparence_perso,
+        },
     ]
 }
 
@@ -457,7 +466,39 @@ fn apparence(ui: &mut Ui, e: &mut Etat) {
     e.hab.vue("bureau");
     let inner = r.shrink2(vec2(28.0, 0.0)).with_min_y(r.top() + 64.0);
     ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
-        e.hab.reglages(ui);
+        e.hab.reglages_fond(ui);
+    });
+}
+
+/// L'onglet « Apparence » complet (v0.3.0) sur deux colonnes, plus l'éditeur de raccourcis.
+fn apparence_perso(ui: &mut Ui, e: &mut Etat) {
+    use socle::ui::raccourcis::{Entree, Raccourci, editeur};
+    let s = ui.max_rect();
+    let r = Rect::from_center_size(s.center(), vec2(1220.0, 770.0));
+    verre(ui, e, r, 18.0);
+    let p = *e.hab.palette();
+    texte(ui, pos2(r.left() + 28.0, r.top() + 30.0), Align2::LEFT_CENTER, "Réglages · Apparence", fb(18.0), p.text);
+    e.hab.vue("bureau");
+    let haut = r.top() + 58.0;
+    let g = Rect::from_min_max(pos2(r.left() + 28.0, haut), pos2(r.center().x - 20.0, r.bottom() - 16.0));
+    let d = Rect::from_min_max(pos2(r.center().x + 20.0, haut), pos2(r.right() - 28.0, r.bottom() - 16.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(g), |ui| {
+        e.hab.reglages_fond(ui);
+    });
+    ui.scope_builder(egui::UiBuilder::new().max_rect(d), |ui| {
+        e.hab.reglages_perso(ui);
+        ui.add_space(14.0);
+        ui.label(egui::RichText::new("Raccourcis").size(theme::taille::TITRE).strong());
+        ui.add_space(4.0);
+        let k = |t: &str| Raccourci::lire(t);
+        let mut liste = vec![
+            Entree::new("chemin", "Copier le chemin", k("Ctrl+Maj+C")),
+            Entree::new("panneau", "Panneau latéral", k("Ctrl+Alt+C")),
+            Entree::new("coffre", "Coffre", k("Ctrl+Maj+L")),
+            Entree::new("onglet", "Nouvel onglet", k("Ctrl+T")),
+        ];
+        liste[3].raccourci = k("Ctrl+Maj+C");
+        editeur(ui, &p, Id::unique("maquette.raccourcis"), "Explorateur", &mut liste);
     });
 }
 
@@ -2012,6 +2053,17 @@ impl ApplicationHandler for Runner {
         // règle n° 0 : rien dans les dossiers des vraies applis
         hab.set_dossier_cache("SocleMaquettes");
         self.mes.hab_new = t.elapsed().as_secs_f64() * 1000.0;
+        let socle_test = std::env::temp_dir().join("socle-maquettes").join("Socle");
+        if self.m.nom == "socle-apparence-perso" {
+            let _ = std::fs::remove_dir_all(&socle_test);
+            for (n, d) in [("Compact", theme::Densite::Compacte), ("Lecture", theme::Densite::Aeree)] {
+                let _ = theme::perso::exporter(&socle_test, n, &Apparence { densite: d, ..Apparence::default() });
+            }
+            hab.apparence.nuit.mode = theme::ModeNuit::Auto;
+            let _ = std::fs::write(socle_test.join("niveau-ecran.txt"), "jour");
+        }
+        hab.set_dossier_socle(socle_test.clone());
+        hab.set_fichier_centre(socle_test.join("niveau-ecran.txt"));
         let murs = charger_murs(&self.ctx);
         let video = self.m.nom.starts_with("lecteur-a").then(|| {
             let img = socle::images::thumbnail(&wall("ThemeB", "img26.jpg"), 1600, &socle::Cancel::new()).expect("image vidéo");

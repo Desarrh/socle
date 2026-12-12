@@ -378,6 +378,26 @@ renderer.render(&mut target, &prims, &out.textures_delta, out.pixels_per_point);
 
 - Contour du texte calculé par portion de couleur (chaque glyphe reçoit l'ombre de sa propre couleur) : une ligne de la palette qui commence par l'accent ne paraît plus en gras. Rien à changer dans les applis.
 
+## 18. v0.3.0 : personnalisation poussée
+
+Rien de cassant : les anciens réglages `Apparence` se relisent tels quels (nouveaux champs `#[serde(default)]`), et tant que l'utilisateur ne change rien, rien ne change (aucune police lue, espacements et arrondis intacts). La feature `habillage` ajoute `serde_json` et deux modules de `windows-sys` (registre, heure locale).
+
+**Gratuit pour toutes les applis qui appellent déjà `hab.reglages(ui)`, `hab.commandes()` / `hab.executer` et `hab.debut(ctx)`** :
+- onglet Apparence complété : **police** (polices installées, lues dans le registre à l'ouverture de la liste ; seule la police choisie est chargée), **taille du texte** 85 – 130 % (appliquée aux polices elles-mêmes par `FontTweak::scale` : tout le texte suit, même celui peint avec un `FontId` fixe), **densité** Compacte / Normale / Aérée (espacements egui), **coins** (rayon), **profil Nuit** (Jour / Nuit / Auto, « Suivre le Centre », thème, accent, assombrissement, teinte du verre), **thèmes** (export `%APPDATA%\Socle\themes\<nom>.json`, liste, import par chemin ou glisser-déposer d'un `.json` sur l'onglet, « Appliquer à toutes mes applis ») ;
+- Ctrl+K : `apparence.texte.plus / moins / normal`, `apparence.densite.compacte / normale / aeree`, `apparence.nuit.jour / nuit / auto`, `apparence.partager` ;
+- thème partagé adopté à la 1re image puis au plus toutes les 5 s pendant le dessin (`Apparence::partage_vu`) ; niveau d'écran du Centre lu de la même façon (`%LOCALAPPDATA%\Centre\niveau-ecran.txt`, une ligne `jour` / `soir` / `nuit`). L'appli enregistre quand `hab.modifie()`, comme avant.
+- `hab.reglages(ui)` = `hab.reglages_fond(ui)` + `hab.reglages_perso(ui)` : une appli qui manque de hauteur peut les poser sur deux colonnes.
+
+**À brancher dans chaque appli** :
+1. **Hauteurs de ligne** : `hab.ligne()` (= `Personnalite::ligne` × densité) à la place de `identite.perso.ligne` / `dim::LIGNE` / des constantes propres ; `hab.densite()` (0,8 / 1 / 1,25) pour les autres espacements faits main (marges de cartes, écarts de grilles).
+2. **Coins** : `hab.arrondi()` à la place de `Personnalite::arrondi` (et des constantes propres) pour les cartes et le verre peints à la main ; `cadre`, `panneau`, `marquer` et les visuels egui le suivent déjà.
+3. **Texte** : rien si l'appli passe par les polices installées par le socle. Ne pas réinstaller les polices après `Habillage::new` (sinon la taille et la police choisies sont perdues jusqu'au prochain changement) ; si l'appli doit le faire, recréer l'Habillage ou changer de taille une fois. Les hauteurs fixes calculées pour un texte de 13,5 points peuvent couper le texte à 130 % : les faire dépendre de `ui.text_style_height` ou de la taille × `hab.apparence.taille_texte`.
+4. **Raccourcis** (si l'appli en a de modifiables) : onglet ou section « Raccourcis » avec `socle::ui::raccourcis::editeur(ui, &p, id, "<Appli>", &mut liste)` ; `liste` = `Vec<Entree>` (`Entree::new(id, nom, Raccourci::lire("Ctrl+Maj+L"))`), rebâtie depuis les réglages ; la fonction renvoie l'indice changé : enregistrer `liste[i].raccourci.map(|r| r.texte())`. Lecture dans la boucle : `r.appuye(ctx)` (AZERTY compris). Conflits signalés (icône ⚠ + infobulle) contre `raccourcis::GLOBAUX` (raccourcis globaux de l'écosystème, Ctrl+K, F1) et contre la liste elle-même ; les globaux de l'appli elle-même ne comptent pas (nom d'appli identique à `GLOBAUX::appli`). Ajouter tout nouveau raccourci global à `GLOBAUX` et aux notes communes.
+5. **Centre** : écrire `%LOCALAPPDATA%\Centre\niveau-ecran.txt` (contrat dans les notes communes, `habillage-consignes.md`).
+6. **Tests et maquettes** : `hab.set_dossier_socle(dossier_temporaire)` et `hab.set_fichier_centre(fichier_temporaire)` (règle n° 0 : rien dans le vrai `%APPDATA%\Socle`). En `cfg(test)` du socle, ils pointent déjà vers `%TEMP%`.
+
+API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_theme_jour, theme, exporter_theme, importer_theme, themes, partager_theme, set_dossier_socle, set_fichier_centre, reglages_fond, reglages_perso}`, `theme::perso` (`Densite`, `ModeNuit`, `ProfilNuit`, `polices_installees`, `exporter`, `lire_theme`, `partager`, `lire_partage`, `lire_niveau`), `ui::raccourcis` (`Raccourci`, `Entree`, `Conflit`, `GLOBAUX`, `conflits`, `editeur`).
+
 ## Ce qui ne change pas
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.
