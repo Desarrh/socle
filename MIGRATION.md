@@ -28,7 +28,7 @@ Alternatives écartées :
 - **crates.io** : publication publique et versions immuables, c'est lourd pour une crate interne.
 - **Dépôt privé** : la CI des dépôts publics n'y aurait pas accès sans jeton.
 
-Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »), `v0.1.8` (langue par défaut), `v0.2.0` (habillage, voir « Changements de la v0.2.0 »), `v0.2.1` (thème Sombre / Clair / Comme Windows), …, `v0.4.0` (thème Personnalisé, mémoire des fonds). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
+Fait le 20/11 : dépôt public https://github.com/Desarrh/socle (GPL-3.0-or-later), tags `v0.1.0`, `v0.1.1` (mode test), `v0.1.2` (mode test corrigé : invisible à l'écran au lieu de hors écran), `v0.1.3` (polices facultatives, `Palette::open_with`), `v0.1.4` (corrections du lecteur et de l'audit, voir « Changements de la v0.1.4 »), `v0.1.5` (revue de la documentation et petits correctifs, voir « Changements de la v0.1.5 »), `v0.1.6` (essai et retour arrière des mises à jour, réglages au fil de l'eau), `v0.1.7` (traduction français / anglais, voir « Changements de la v0.1.7 »), `v0.1.8` (langue par défaut), `v0.2.0` (habillage, voir « Changements de la v0.2.0 »), `v0.2.1` (thème Sombre / Clair / Comme Windows), …, `v0.4.0` (thème Personnalisé, mémoire des fonds), `v0.4.1` (noms de touches anglais : souris, verrouillages, Impr). Chaque nouvelle version = un nouveau tag ; une app ne change de version qu'en modifiant son `tag = "…"`.
 
 ## Polices (toutes les apps, v0.1.3)
 
@@ -416,3 +416,7 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
 
 - Le rendu (winit + softbuffer + hdrshot) reste dans chaque app ; la démo du socle en contient une copie.
 - Les couleurs propres à une app (doré du lecteur, rouge et vert de Tube) restent dans l'app.
+
+## 22. v0.4.1 : noms de touches en anglais
+
+- `i18n::keys` traduit aussi `Souris4` / `Souris5` (« Mouse 4 »), `VerrMaj`, `VerrNum` et `Impr`. Une appli qui affiche un raccourci enregistré (bouton, indication d'un champ) doit le passer par `i18n::keys`, jamais tel quel. Rien d'autre à changer : `tag = "v0.4.1"`.

@@ -34,6 +34,10 @@ PgSuiv = PgDn
 Clic = Click
 Clic droit = Right-click
 Molette = Mouse wheel
+Souris = Mouse
+VerrMaj = Caps Lock
+VerrNum = Num Lock
+Impr = PrtSc
 
 # --- Textes communs (i18n::txt) ---
 À propos = About

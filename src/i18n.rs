@@ -208,12 +208,19 @@ macro_rules! tr {
 }
 
 /// Traduit un raccourci affiché, touche par touche (« Ctrl+Maj+Suppr » → « Ctrl+Shift+Del »).
-/// Les touches elles-mêmes ne changent pas.
+/// Les touches elles-mêmes ne changent pas. Les boutons de souris s'écrivent `Souris4`, `Souris5`
+/// (« Mouse 4 », « Mouse 5 »).
 pub fn keys(k: &str) -> String {
     if CUR.load(Ordering::Relaxed) == 0 {
         return k.to_string();
     }
-    k.split('+').map(tr).collect::<Vec<_>>().join("+")
+    k.split('+')
+        .map(|t| match t.strip_prefix("Souris").filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            Some(n) => format!("{} {n}", tr("Souris")),
+            None => tr(t).to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 /// Vérifie un fichier de langue (pour les tests de l'app) : chaque ligne a la forme
@@ -391,6 +398,8 @@ mod tests {
         assert_eq!(tr!("{n} fichier|{n} fichiers", n = 1), "1 fichier");
         assert_eq!(tr!("{n} fichier|{n} fichiers", n = 2), "2 fichiers");
         set("en");
+        assert_eq!(keys("Ctrl+Maj+S"), "Ctrl+Shift+S");
+        assert_eq!(keys("Ctrl+Souris5"), "Ctrl+Mouse 5");
         assert_eq!(current(), "en");
         assert_eq!(tr!("Nouveau dossier"), "New folder");
         assert_eq!(tr!("Pas traduit"), "Pas traduit");
