@@ -503,9 +503,13 @@ impl Habillage {
 
     /// Accent tiré de l'image affichée.
     fn accent_de_l_image(&self) -> Option<Color32> {
-        let c = self.calques.as_ref()?;
-        let recu = self.apparence.aspect.as_ref().and_then(|a| a.accent_image.as_ref()).filter(|(p, _)| c.chemin.as_ref() == Some(p));
-        recu.map(|(_, v)| super::hex(*v)).or(c.accent)
+        let recu = self.apparence.aspect.as_ref().and_then(|a| a.accent_image.as_ref());
+        let Some(c) = &self.calques else {
+            // image pas encore prête (ou fenêtre jamais montrée : widget, icône) : l'accent reçu
+            // avec le thème est déjà le bon
+            return recu.filter(|(p, _)| matches!(self.fond_actif().source, Source::Image { chemin } if chemin == *p)).map(|(_, v)| super::hex(*v));
+        };
+        recu.filter(|(p, _)| c.chemin.as_ref() == Some(p)).map(|(_, v)| super::hex(*v)).or(c.accent)
     }
 
     /// Palette du thème avant habillage : crème / bleu nuit, ou gris neutres si l'identité le
@@ -899,7 +903,7 @@ impl Habillage {
         let image = self.avec_image();
         let accent = match self.mode_accent() {
             ModeAccent::Perso(v) => couleur::accent_lisible(super::hex(v), base.surface),
-            ModeAccent::Image => self.accent_de_l_image().filter(|_| image).unwrap_or(self.accent_de_base()),
+            ModeAccent::Image => self.accent_de_l_image().filter(|_| image || self.calques.is_none()).unwrap_or(self.accent_de_base()),
             ModeAccent::Appli => self.accent_de_base(),
         };
         // couleurs choisies : l'accent de l'image ou de l'appli est ajusté à leurs surfaces
@@ -1103,7 +1107,7 @@ impl Habillage {
         let retour = self.retour.clone();
         let app = self.cache.clone();
         // images nettes partagées entre les applis ; à part pour les tests et maquettes
-        let dossier = crate::paths::cache_dir(if app == self.identite.id { "Socle" } else { &app }).join("bureau");
+        let dossier = if crate::paths::en_essai() { crate::paths::dossier_d_essai() } else { crate::paths::cache_dir(if app == self.identite.id { "Socle" } else { &app }) }.join("bureau");
         let place = cale.then(|| self.position().unwrap_or_default());
         let ctx = ctx.clone();
         let _ = std::thread::Builder::new().name("socle-fond".into()).spawn(move || {
@@ -2018,6 +2022,8 @@ mod tests {
         assert_eq!(x.0, img);
         x.1 = 0x12D4A0; // comme si l'envoi avait trouvé une autre couleur
         let mut h = appli(&ctx, applis()[3], t, &d);
+        image(&ctx, &mut h);
+        assert_eq!(h.palette().accent, super::super::hex(0x12D4A0), "dès la première image, avant que le fond soit prêt");
         attendre_fond(&ctx, &mut h);
         assert_eq!(h.palette().accent, super::super::hex(0x12D4A0));
         h.utiliser(&ctx, autre);

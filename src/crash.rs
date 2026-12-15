@@ -7,6 +7,11 @@
 use std::io::Write;
 use std::path::PathBuf;
 
+/// Dossier du journal : celui de l'appli, ou un dossier temporaire pendant un essai.
+fn dossier(app: &str) -> PathBuf {
+    if crate::paths::en_essai() { crate::paths::dossier_d_essai().join(app) } else { crate::paths::config_dir(app) }
+}
+
 /// Fichier témoin créé à chaque plantage, effacé quand l'app l'a signalé.
 fn flag(dir: &std::path::Path) -> PathBuf {
     dir.join("crash.new")
@@ -17,7 +22,7 @@ fn flag(dir: &std::path::Path) -> PathBuf {
 pub fn install(app: &'static str, version: &'static str) {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let dir = crate::paths::config_dir(app);
+        let dir = dossier(app);
         let _ = std::fs::create_dir_all(&dir);
         let bt = std::backtrace::Backtrace::force_capture();
         let thread = std::thread::current().name().unwrap_or("?").to_string();
@@ -42,7 +47,7 @@ pub fn install(app: &'static str, version: &'static str) {
 /// Au lancement : message du dernier plantage pas encore signalé (à montrer en toast), puis
 /// oublie le témoin. `None` si rien à signaler.
 pub fn pending(app: &str) -> Option<String> {
-    let f = flag(&crate::paths::config_dir(app));
+    let f = flag(&dossier(app));
     let msg = std::fs::read_to_string(&f).ok()?;
     let _ = std::fs::remove_file(&f);
     let first = msg.lines().find(|l| !l.trim().is_empty()).unwrap_or(crate::tr!("plantage")).to_string();
@@ -58,7 +63,7 @@ pub fn pending_toast(app: &str, name: &str) -> Option<String> {
 
 /// Chemin du journal (pour un bouton « Ouvrir le journal »).
 pub fn log_path(app: &str) -> PathBuf {
-    crate::paths::config_dir(app).join("crash.log")
+    dossier(app).join("crash.log")
 }
 
 /// Date locale approximative sans dépendance (UTC, format AAAA-MM-JJ HH:MM:SS).

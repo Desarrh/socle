@@ -10,6 +10,23 @@ fn env_dir(var: &str) -> PathBuf {
     std::env::var_os(var).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Vrai pendant un essai : `cargo test` d'une appli ou du socle, `SOCLE_TEST=1` ou
+/// `--test-hors-ecran`. Ce qui est commun à toutes les applis (thème partagé, sauvegardes, images du
+/// bureau) et les journaux de plantage vont alors dans [`dossier_d_essai`], jamais chez l'utilisateur.
+pub fn en_essai() -> bool {
+    static E: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *E.get_or_init(|| {
+        // les exe de `cargo test` sont dans `target\…\deps`
+        let cargo = std::env::current_exe().is_ok_and(|e| e.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "deps"));
+        cfg!(test) || cargo || std::env::var_os("SOCLE_TEST").is_some() || std::env::args().any(|a| a == "--test-hors-ecran")
+    })
+}
+
+/// `%TEMP%\socle-essai-<pid>`.
+pub fn dossier_d_essai() -> PathBuf {
+    std::env::temp_dir().join(format!("socle-essai-{}", std::process::id()))
+}
+
 /// `%APPDATA%\<app>` (réglages, crash.log). Non créé.
 pub fn config_dir(app: &str) -> PathBuf {
     env_dir("APPDATA").join(app)

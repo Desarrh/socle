@@ -512,3 +512,9 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
 | `image` (fichier exporté) | `{ nom, base64 }` : JPEG, PNG ou WebP |
 
 Couleurs de base : `theme::palette` (crème, bleu nuit), ou les gris de `Habillage::palette_base` si `aspect.neutre`.
+
+## 30. v0.7.3
+
+- **Essais sans trace chez l'utilisateur** : sous `cargo test`, avec `SOCLE_TEST=1` ou `--test-hors-ecran`, le thème partagé, les sauvegardes, les caches de fonds et le journal de plantage vont dans `%TEMP%\socle-essai-<pid>` (`paths::en_essai`). `set_dossier_socle` et `set_dossier_cache` restent utiles pour partager un dossier entre plusieurs essais ; le cache, lui, est toujours temporaire.
+- Accent d'un thème reçu appliqué dès la première image, avant que le fond soit prêt, et dans ce qui n'a pas de fond (widget).
+- `Habillage::debut` s'appelle **dans** `run_ui` : avant la première image d'egui, changer de police paniquerait.

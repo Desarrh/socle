@@ -474,7 +474,8 @@ pub(crate) fn cle(chemin: &Path, w: u32, h: u32, fond: &Fond, t: Teintes) -> u64
 }
 
 fn chemin_cache(app: &str, cle: u64, calque: &str) -> PathBuf {
-    crate::paths::cache_dir(app).join("fonds").join(format!("{cle:016x}.{calque}.qoi"))
+    let racine = if crate::paths::en_essai() { crate::paths::dossier_d_essai().join(app) } else { crate::paths::cache_dir(app) };
+    racine.join("fonds").join(format!("{cle:016x}.{calque}.qoi"))
 }
 
 fn lire_qoi(f: &Path) -> Option<(u32, u32, Vec<u32>)> {
@@ -844,6 +845,6 @@ mod tests {
         let l = lire_cache(&app, 42, 64, 32, t).expect("relu");
         assert_eq!((l.w, l.h, l.bw, l.vw), (64, 32, c.bw, c.vw));
         assert!(l.base == c.base && l.verre == c.verre);
-        let _ = std::fs::remove_dir_all(crate::paths::cache_dir(&app));
+        let _ = std::fs::remove_dir_all(crate::paths::dossier_d_essai().join(&app));
     }
 }

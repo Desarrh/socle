@@ -97,7 +97,7 @@ pub fn fichier_centre() -> PathBuf {
 
 /// `%APPDATA%\Socle` (thèmes, thème partagé).
 pub fn dossier_socle() -> PathBuf {
-    crate::paths::config_dir("Socle")
+    if crate::paths::en_essai() { crate::paths::dossier_d_essai().join("Socle") } else { crate::paths::config_dir("Socle") }
 }
 
 /// Nom du fichier du thème partagé, dans [`dossier_socle`].
