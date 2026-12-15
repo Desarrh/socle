@@ -52,7 +52,7 @@ La colonne « Dépendances » ne liste que ce que la feature ajoute elle-même.
 | Feature | Contenu | Dépendances |
 |---|---|---|
 | `theme` (défaut) | palettes, `apply`, polices, tailles, arrondis | egui |
-| `icons` | 107 icônes vectorielles, `button`, `wide` | egui |
+| `icons` | 108 icônes vectorielles, `button`, `wide` | egui |
 | `keys` | raccourcis compatibles AZERTY | egui |
 | `fuzzy` | `fuzzy`, `autocomplete` (sans egui) | memchr |
 | `ui` | composants, champ d'autocomplétion, palette Ctrl+K, aide F1 (active `theme`, `icons`, `keys`, `fuzzy`) | — |
@@ -142,6 +142,9 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | `src/theme/anim.rs` | micro-animations : `DUREE` (150 ms), `t`, `fond` (survol en fondu, clic immédiat), `soulever`, `regler`, `windows_reduit` |
 | `src/theme/fond.rs` | (`habillage`) `Source`, `Fond`, `Cadrage`, `Calques`, `preparer`, `flouter`, `copier`, `resoudre`, `fond_windows`, `spotlight`, cache disque QOI |
 | `src/theme/identite.rs` | (`habillage`) `Identite`, `Personnalite`, les 9 identités (`EXPLORATEUR`, `LANCEUR`, `MEMOIRE`, `BILAN`, `TACHES`, `LECTEUR`, `TUBE`, `VIGIE`, `CENTRE`) |
+| `src/theme/bureau.rs` | (`habillage`) fond d'écran Windows calé sur le bureau : `lire`, `placer`, images par écran projetées en mémoire, verre lisible, `copier`, `Veille` (registre) |
+| `src/theme/selecteur.rs` | (`habillage`) sélecteur de couleur : `couleur`, `selecteur`, `Tsv` |
+| `src/theme/pipette.rs` | (`habillage`) pipette : copie des écrans, loupe, `lancer` |
 | `src/theme/habillage.rs` | (`habillage`) `Habillage` (`debut`, `palette`, `cadre`, `panneau`, `marquer`, `composer`, `reglages`, `commandes`, `executer`, `gerer_depot`), `Apparence`, `ModeAccent`, `Retour`, `verre` |
 | `src/icons.rs` | `enum Icon`, `paint`, `button`, `wide`, `Look`, `Icon::for_extension` |
 | `src/keys.rs` | `effective`, `pressed`, `consume`, `consume_ctrl_digit` : touche physique pour la rangée des chiffres |
@@ -301,6 +304,7 @@ Machine de mesure : Intel Core i9-9900K (8 cœurs, 16 threads), SSD NVMe, Window
 Chaque limite est suivie de ce qui la contient aujourd'hui.
 
 - **PSD** : seulement l'image composite. Un PSD enregistré sans « Maximiser la compatibilité » n'en a pas, et la compression ZIP (rare) n'est pas lue. La transparence est « dématée » du blanc, ce qui est approximatif sur les bords. → Erreur lisible, puis repli sur WIC.
+- **Rendu `hdrshot-egui-backend`** : une texture mise à jour sur place (`TextureHandle::set`, `load_texture_cached`) reste affichée dans son ancien état si la forme qui la porte ne change pas. → Le sélecteur de couleur du socle n'utilise pas de texture ; ailleurs, créer une nouvelle texture.
 - **RAW** : aperçu JPEG intégré seulement, et l'orientation EXIF n'est appliquée à aucune image. → Piste QoL 3.
 - **SVG** : `<text>` ignoré, pour éviter ~1 Mo et le chargement des polices système.
 - **AVIF / HEIC / DDS BC4–BC7** : seulement par WIC, donc il faut les extensions du Store. → Le message d'erreur nomme l'extension à installer.

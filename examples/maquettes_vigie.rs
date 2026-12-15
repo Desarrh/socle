@@ -476,7 +476,7 @@ fn vigie_chasse(ui: &mut Ui, e: &mut Etat) {
         ui.painter().rect_filled(sq, cr(2.0), *c);
         ui.painter().rect_stroke(sq, cr(2.0), Stroke::new(1.0, p.border), StrokeKind::Inside);
         let a = texte(ui, pos2(lx + 16.0, ly), Align2::LEFT_CENTER, t, f(12.0), p.text);
-        let b = texte(ui, pos2(a.right() + 6.0, ly), Align2::LEFT_CENTER, &format!("{} Go", virgule(*v as f32, 1)), fb(12.0), p.text);
+        let b = texte(ui, pos2(a.right() + 6.0, ly), Align2::LEFT_CENTER, &format!("{} Go", virgule(*v, 1)), fb(12.0), p.text);
         lx = b.right() + 22.0;
     }
     let mut y = ly + 22.0;

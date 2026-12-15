@@ -200,7 +200,7 @@ pub fn polices_installees() -> Vec<(String, PathBuf)> {
         lire_registre(HKEY_LOCAL_MACHINE, &mut v);
         lire_registre(HKEY_CURRENT_USER, &mut v);
     }
-    v.sort_by(|a: &(String, PathBuf), b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    v.sort_by_key(|a: &(String, PathBuf)| a.0.to_lowercase());
     v.dedup_by(|a, b| a.0.eq_ignore_ascii_case(&b.0));
     v
 }

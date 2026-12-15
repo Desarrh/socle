@@ -119,7 +119,7 @@ pub fn depuis_tsl(h: f32, s: f32, l: f32) -> Color32 {
 /// jusqu'à un contraste ≥ 3 (éléments d'interface, WCAG) contre le fond `sur`.
 pub fn accent_lisible(c: Color32, sur: Color32) -> Color32 {
     let (h, s, l) = vers_tsl(c);
-    let s = s.max(0.45).min(0.9);
+    let s = s.clamp(0.45, 0.9);
     let sombre = luminance(sur) < 0.2;
     // point de départ : clair sur fond sombre, profond sur fond clair
     let mut l = if sombre { l.clamp(0.62, 0.78) } else { l.clamp(0.30, 0.45) };

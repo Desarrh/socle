@@ -175,7 +175,7 @@ pub fn spotlight() -> Option<PathBuf> {
             }
         }
     }
-    cands.sort_by(|a, b| b.0.cmp(&a.0));
+    cands.sort_by_key(|a| std::cmp::Reverse(a.0));
     let paysage = |p: &Path| {
         image::ImageReader::open(p).ok().and_then(|r| r.with_guessed_format().ok()).and_then(|r| r.into_dimensions().ok()).is_some_and(|(w, h)| w > h && w >= 1280)
     };
@@ -308,7 +308,7 @@ pub fn flouter(px: &mut [u32], w: usize, h: usize, r: f32) {
 }
 
 /// Agrandissement bilinéaire (l'image est floue : bilinéaire suffit et reste rapide).
-fn agrandir(src: &[u32], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u32> {
+pub(super) fn agrandir(src: &[u32], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u32> {
     let mut out = vec![0u32; w * h];
     let fx = sw as f32 / w as f32;
     let fy = sh as f32 / h as f32;
@@ -338,7 +338,7 @@ fn agrandir(src: &[u32], sw: usize, sh: usize, w: usize, h: usize) -> Vec<u32> {
 }
 
 /// Mélange chaque pixel vers `c` (proportion `a`).
-fn teinter(px: &mut [u32], c: Color32, a: f32) {
+pub(super) fn teinter(px: &mut [u32], c: Color32, a: f32) {
     if a <= 0.0 {
         return;
     }
@@ -351,7 +351,7 @@ fn teinter(px: &mut [u32], c: Color32, a: f32) {
 }
 
 /// Luminance au 95ᵉ centile (le « pire endroit » pour un texte clair, au 5ᵉ pour un sombre).
-fn centile(px: &[u32], q: f32) -> f32 {
+pub(super) fn centile(px: &[u32], q: f32) -> f32 {
     let mut v: Vec<f32> = px.iter().step_by(7).map(|&p| couleur::luminance_u32(p)).collect();
     if v.is_empty() {
         return 0.0;
@@ -391,7 +391,7 @@ pub fn cible(texte_clair: bool) -> f32 {
 
 /// Texte de luminance `lt` lisible sur un fond de luminance `lf` : contraste atteint **et**
 /// fond du bon côté (plus sombre qu'un texte clair, plus clair qu'un texte sombre).
-fn lisible(lf: f32, lt: f32, texte_clair: bool, cible: f32) -> bool {
+pub(super) fn lisible(lf: f32, lt: f32, texte_clair: bool, cible: f32) -> bool {
     (if texte_clair { lf < lt } else { lf > lt }) && couleur::contraste_lum(lf, lt) >= cible
 }
 
@@ -568,7 +568,7 @@ pub(crate) fn ecrire_cache(app: &str, cle: u64, c: &Calques) {
         let mut v: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(d)
             .map(|rd| rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "qoi")).map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH), e.path())).collect())
             .unwrap_or_default();
-        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v.sort_by_key(|a| std::cmp::Reverse(a.0));
         for (_, p) in v.into_iter().skip(16) {
             let _ = std::fs::remove_file(p);
         }
@@ -617,6 +617,25 @@ fn retrait(r: i32, dy: i32) -> i32 {
     r - ((r * r) as f32 - d * d).max(0.0).sqrt().round() as i32
 }
 
+/// Segments de verre de la ligne `y` (coins arrondis compris), triés.
+pub(super) fn segments(zones: &[Zone], y: usize, w: usize, h: usize, segs: &mut Vec<(usize, usize)>) {
+    segs.clear();
+    let yi = y as i32;
+    for z in zones {
+        if yi < z.y0.max(0) || yi >= z.y1.min(h as i32) {
+            continue;
+        }
+        let r = z.r.min((z.x1 - z.x0) / 2).min((z.y1 - z.y0) / 2).max(0);
+        let dy = (yi - z.y0).min(z.y1 - 1 - yi);
+        let ins = if dy < r { retrait(r, dy) } else { 0 };
+        let (a, b) = ((z.x0 + ins).max(0), (z.x1 - ins).min(w as i32));
+        if a < b {
+            segs.push((a as usize, b as usize));
+        }
+    }
+    segs.sort_unstable();
+}
+
 /// Copie la base dans `buf` (`w × h`, `0x00RRGGBB`), et le verre dans chaque zone. Chaque
 /// pixel n'est écrit qu'une fois : ligne par ligne, les segments de verre sont calculés, et la
 /// base ne remplit que ce qui reste. Si la fenêtre n'a pas la taille des calques
@@ -646,22 +665,7 @@ pub fn copier(c: &Calques, buf: &mut [u32], w: usize, h: usize, zones: &[Zone]) 
     let ligne = |lh: u32, y: usize| (y * lh as usize / h).min(lh as usize - 1);
     let mut segs: Vec<(usize, usize)> = Vec::with_capacity(zones.len());
     for y in 0..h {
-        // segments de verre de cette ligne (coins arrondis compris), triés
-        segs.clear();
-        for z in zones {
-            let yi = y as i32;
-            if yi < z.y0.max(0) || yi >= z.y1.min(h as i32) {
-                continue;
-            }
-            let r = z.r.min((z.x1 - z.x0) / 2).min((z.y1 - z.y0) / 2).max(0);
-            let dy = (yi - z.y0).min(z.y1 - 1 - yi);
-            let ins = if dy < r { retrait(r, dy) } else { 0 };
-            let (a, b) = ((z.x0 + ins).max(0), (z.x1 - ins).min(w as i32));
-            if a < b {
-                segs.push((a as usize, b as usize));
-            }
-        }
-        segs.sort_unstable();
+        segments(zones, y, w, h, &mut segs);
         let row = &mut buf[y * w..(y + 1) * w];
         let sb = ligne(c.bh, y) * c.bw as usize;
         let sv = ligne(c.vh, y) * c.vw as usize;

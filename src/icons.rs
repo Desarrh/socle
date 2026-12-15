@@ -71,6 +71,7 @@ pub enum Icon {
     Playlist,
     Trash,
     Edit,
+    Pipette,
     Link,
     Download,
     Upload,
@@ -140,7 +141,7 @@ impl Icon {
         Icon::Open, Icon::Copy, Icon::Check, Icon::Plus, Icon::Close, Icon::More, Icon::Panel, Icon::Drag,
         Icon::Refresh, Icon::Search, Icon::SearchDeep, Icon::Help, Icon::Settings, Icon::Home, Icon::Clock,
         Icon::History, Icon::Playlist, Icon::Trash, Icon::Edit, Icon::Link, Icon::Download, Icon::Upload,
-        Icon::Filter, Icon::Eye, Icon::Star, Icon::Pin, Icon::Command, Icon::Keyboard, Icon::Terminal, Icon::Code,
+        Icon::Pipette, Icon::Filter, Icon::Eye, Icon::Star, Icon::Pin, Icon::Command, Icon::Keyboard, Icon::Terminal, Icon::Code,
         Icon::Warning, Icon::Info, Icon::Dot, Icon::Back, Icon::ArrowLeft, Icon::ArrowRight, Icon::ArrowUp,
         Icon::ArrowDown, Icon::ChevronLeft, Icon::ChevronRight, Icon::ChevronUp, Icon::ChevronDown, Icon::Grid,
         Icon::ListView, Icon::Tree, Icon::Sun, Icon::Moon, Icon::Folder, Icon::File, Icon::Image, Icon::TextFile,
@@ -651,6 +652,11 @@ fn draw(pen: &Pen, icon: Icon) {
         Icon::Edit => {
             pen.closed(&[(15.5, 4.5), (19.5, 8.5), (9.0, 19.0), (4.5, 19.5), (5.0, 15.0)]);
             pen.line((13.5, 6.5), (17.5, 10.5));
+        }
+        Icon::Pipette => {
+            pen.poly(&[(13.0, 8.2), (5.2, 16.0), (4.2, 19.8), (8.0, 18.8), (15.8, 11.0)]);
+            pen.line((10.8, 6.0), (18.0, 13.2));
+            pen.fill(&[(13.4, 7.4), (16.2, 4.4), (18.2, 3.8), (20.2, 5.8), (19.6, 7.8), (16.6, 10.6)]);
         }
         Icon::Link => {
             pen.rect(2.8, 8.8, 13.5, 15.2, 3.2);

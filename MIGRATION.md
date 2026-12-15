@@ -428,3 +428,15 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
 - **`socle::paths::migrer(ancien, nouveau)`** : copie `%APPDATA%\<ancien>` et `%LOCALAPPDATA%\<ancien>` vers le nouveau nom (fichier déjà présent et plus récent dans le nouveau dossier gardé), relit chaque copie octet par octet, puis renomme l'ancien dossier en `<ancien>.migre`. Rien n'est jamais supprimé. `instance::tourne(app)` dit si une instance de `app` tourne.
 - Niveau d'écran : `%LOCALAPPDATA%\Control\niveau-ecran.txt`, repli sur `Centre` (`perso::fichier_centre`). Raccourcis globaux (`ui::raccourcis::GLOBAUX`) : `appli` = nouveaux noms ; passer le nouveau nom à `conflits` / `editeur`.
 - À faire dans une appli : `tag = "v0.5.0"`, `renommage` au début de `main`, nom d'exe et métadonnées, valeurs `Run` existantes renommées vers le nouvel exe, repli sur l'ancien nom pour les autres applis appelées.
+
+## 24. v0.6.0 : sélecteur de couleur, pipette, fond « Windows » calé sur le bureau
+
+- **Sélecteur de couleur du socle** (`theme::selecteur`) : `couleur(ui, &palette, id, &mut 0xRRGGBB) -> bool` = pastille (carré, teinte, code hexa) et pipette. Il remplace celui d'egui, dont le carré gardait l'ancienne teinte : egui met à jour sa texture sur place, et le rendu `hdrshot-egui-backend` garde un dessin en cache tant que sa forme et le **numéro** de sa texture ne changent pas. Même piège pour toute texture mise à jour avec `TextureHandle::set` : créer une nouvelle texture (`load_texture`) à la place.
+- **Pipette** (`theme::pipette`) : sur un thread à part, copie des écrans, loupe et code hexa près du pointeur ; clic = valider, Échap ou clic droit = annuler. Refuse de s'ouvrir en mode test.
+- **Fond « Windows »** (`theme::bureau`) : une fois la fenêtre donnée par `Habillage::set_fenetre`, le fond est le vrai fond d'écran à sa vraie place (mode d'ajustement, image par écran, couleur du bureau), net ; les zones de verre montrent le même endroit flouté et teinté, plus fort seulement là où le texte passerait sous 4,5 de contraste. Suit les changements de fond d'écran (registre, sans sondage). « Flou du fond » et « Assombrir » ont leurs propres valeurs pour ce fond (`Apparence::vitre`, 0 au départ) ; `Fond::exact` y est ignoré (la teinte demandée est un minimum). L'image nette est un fichier projeté en mémoire, commun à toutes les applis (`%LOCALAPPDATA%\Socle\bureau`). Les autres fonds ne changent pas.
+- **À faire dans une appli** :
+  1. `tag = "v0.6.0"`.
+  2. Après la création de la fenêtre et de l'habillage : `hab.set_fenetre(hwnd)` (`RawWindowHandle::Win32(h) => h.hwnd.get()`). Sans cet appel, le fond « Windows » reste étiré comme avant.
+  3. Redessiner quand la fenêtre bouge : `WindowEvent::Moved(_) => if app.hab.suit_le_bureau() { window.request_redraw() }`.
+  4. Le fond est net et sans voile : tout texte posé directement dessus, hors d'un panneau (`hab.panneau`) ou d'une zone `hab.marquer`, doit passer dans une zone de verre.
+  5. Remplacer les `egui::color_picker` de l'appli par `selecteur::couleur`.

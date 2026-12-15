@@ -83,7 +83,7 @@ mod tests {
     #[test]
     fn panique_rattrapee_pas_signalee() {
         assert!(!crate::panic_is_caught(), "hors catch_unwind : signalée");
-        let r = crate::catch(|| crate::panic_is_caught());
+        let r = crate::catch(crate::panic_is_caught);
         assert_eq!(r.ok(), Some(cfg!(panic = "unwind")), "dans catch_unwind : rattrapée");
         assert!(!crate::panic_is_caught(), "marque retirée après");
     }

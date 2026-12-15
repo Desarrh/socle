@@ -16,10 +16,11 @@
 //! ```
 //! Le fond est copié dans le tampon **avant** le rendu d'egui, qui dessine par-dessus.
 
+use super::bureau::{self, EcranPret, Veille};
 use super::fond::{self, Calques, Fond, Source, Teintes, Zone};
 use super::identite::Identite;
 use super::perso::{self, Densite, ModeNuit, Niveau, ProfilNuit};
-use super::{Palette, anim, couleur};
+use super::{Palette, anim, couleur, selecteur};
 use crate::Cancel;
 use crate::icons::Icon;
 use crate::tr;
@@ -28,6 +29,7 @@ use egui::{Color32, Context, CornerRadius, Frame, Id, InnerResponse, Margin, Rec
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -74,6 +76,17 @@ impl Default for CouleursTheme {
     }
 }
 
+/// Image du fond « Windows » calé sur le bureau ([`Habillage::set_fenetre`]). À part des réglages
+/// de [`Fond`], qui valent pour les autres sources : par défaut on voit le vrai fond d'écran.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Vitre {
+    /// Flou de l'image, 0 (nette) à 1.
+    pub flou: f32,
+    /// Voile vers la couleur de fond du thème, 0 à 1.
+    pub voile: f32,
+}
+
 /// Type d'une source de fond, clé de [`Apparence::derniers_fonds`].
 fn type_de_source(s: &Source) -> &'static str {
     match s {
@@ -113,6 +126,8 @@ pub struct Apparence {
     /// Dernier choix de chaque type de fond (« image », « dossier »…) : revenir sur un type
     /// rend l'image ou le dossier choisi avant.
     pub derniers_fonds: BTreeMap<String, Source>,
+    /// Image du fond « Windows » calé sur le bureau.
+    pub vitre: Vitre,
 }
 
 impl Default for Apparence {
@@ -131,6 +146,7 @@ impl Default for Apparence {
             partage_vu: 0,
             couleurs: CouleursTheme::default(),
             derniers_fonds: BTreeMap::new(),
+            vitre: Vitre::default(),
         }
     }
 }
@@ -154,7 +170,9 @@ struct Demande {
     tour: u64,
 }
 
-type Resultat = (Demande, Result<(Calques, Option<Duration>), String>);
+/// Fond prêt : calques, durée avant le suivant (diaporama), écrans (fond calé sur le bureau).
+type FondPret = (Calques, Option<Duration>, Option<Vec<EcranPret>>);
+type Resultat = (Demande, Result<FondPret, String>);
 
 /// État d'habillage d'une appli.
 pub struct Habillage {
@@ -199,6 +217,15 @@ pub struct Habillage {
     nom_theme: String,
     chemin_theme: String,
     message: Option<Result<String, String>>,
+    /// Fenêtre de l'appli (0 : inconnue, le fond « Windows » n'est pas calé sur le bureau).
+    hwnd: isize,
+    /// Position imposée (tests, rendu sans fenêtre).
+    origine: Option<(i32, i32)>,
+    /// Écrans prêts, tant que le fond est calé sur le bureau.
+    bureau: Option<Vec<EcranPret>>,
+    /// Avance à chaque changement du fond d'écran Windows.
+    version_bureau: Arc<AtomicU64>,
+    veille: Option<Veille>,
 }
 
 fn id_zones() -> Id {
@@ -247,6 +274,11 @@ impl Habillage {
             nom_theme: String::new(),
             chemin_theme: String::new(),
             message: None,
+            hwnd: 0,
+            origine: None,
+            bureau: None,
+            version_bureau: Arc::new(AtomicU64::new(0)),
+            veille: None,
         };
         h.sombre = h.theme_voulu(ctx);
         h.pal = h.palette_base();
@@ -271,6 +303,28 @@ impl Habillage {
     pub fn set_fichier_centre(&mut self, f: PathBuf) {
         self.fichier_centre = f;
         self.verif = None;
+    }
+
+    /// Donne la fenêtre de l'appli (`HWND`) : le fond « Windows » montre alors le vrai fond
+    /// d'écran à sa vraie place, comme à travers une vitre. L'appli redessine quand sa fenêtre
+    /// bouge, si [`suit_le_bureau`](Self::suit_le_bureau).
+    pub fn set_fenetre(&mut self, hwnd: isize) {
+        self.hwnd = hwnd;
+    }
+
+    /// Impose la position du contenu de la fenêtre sur le bureau (pixels physiques) : rendu sans
+    /// fenêtre, tests.
+    pub fn set_origine(&mut self, origine: Option<(i32, i32)>) {
+        self.origine = origine;
+    }
+
+    /// Le fond dépend de la place de la fenêtre : à redessiner quand elle bouge.
+    pub fn suit_le_bureau(&self) -> bool {
+        !self.impose && (self.hwnd != 0 || self.origine.is_some()) && self.fond_actif().source == Source::FondWindows
+    }
+
+    fn position(&self) -> Option<(i32, i32)> {
+        self.origine.or_else(|| bureau::origine(self.hwnd))
     }
 
     /// Facteur de densité (0,8 compacte, 1 normale, 1,25 aérée).
@@ -307,11 +361,17 @@ impl Habillage {
     /// Fond dessiné : celui de la vue, assombri et reteinté par le profil Nuit.
     pub fn fond_affiche(&self) -> Fond {
         let mut f = self.fond_actif();
+        let cale = self.suit_le_bureau();
+        if cale {
+            let v = self.apparence.vitre;
+            f = Fond { source: f.source, flou: v.flou, voile: v.voile, verre: f.verre, flou_verre: f.flou_verre, ..Fond::default() };
+        }
         if self.nuit() {
             let n = &self.apparence.nuit;
             f.voile = (f.voile + n.voile).min(0.95);
             if let Some(v) = n.verre {
-                (f.verre, f.exact) = (v, true);
+                // calé sur le bureau, la teinte n'est qu'un minimum : le texte reste lisible
+                (f.verre, f.exact) = (v, !cale);
             }
         }
         f
@@ -399,6 +459,10 @@ impl Habillage {
     /// Opacité du verre calculée pour la lisibilité (point de départ du curseur quand
     /// l'utilisateur prend la main).
     fn opacite_auto(&self) -> Option<f32> {
+        if self.suit_le_bureau() {
+            // renforcée par endroits seulement : le curseur montre la teinte demandée
+            return Some(self.fond_affiche().verre);
+        }
         self.calques.as_ref().map(|c| c.voile_min.max(self.fond_affiche().verre).clamp(0.0, 1.0))
     }
 
@@ -741,8 +805,9 @@ impl Habillage {
             if self.en_cours.as_ref().is_some_and(|(d, _)| *d == dem) {
                 self.en_cours = None;
                 match res {
-                    Ok((c, reste)) => {
+                    Ok((c, reste, bureau)) => {
                         self.calques = Some(Arc::new(c));
+                        self.bureau = bureau;
                         self.demande_calques = Some(dem);
                         self.erreur = None;
                         self.diapo = reste.map(|d| Instant::now() + d);
@@ -809,13 +874,34 @@ impl Habillage {
         if fond.source.est_uni() {
             if self.calques.is_some() {
                 self.calques = None;
+                self.bureau = None;
                 self.demande_calques = None;
                 self.appliquer(ctx);
             }
+            self.veille = None;
             buf.fill(self.palette_base().clear_u32());
             return;
         }
+        let cale = self.suit_le_bureau();
+        if cale {
+            if self.veille.is_none() {
+                let ctx = ctx.clone();
+                self.veille = Veille::fond_windows(self.version_bureau.clone(), move || ctx.request_repaint());
+            }
+        } else {
+            self.veille = None;
+            if self.bureau.take().is_some() {
+                // les calques n'étaient qu'un résumé réduit : couleur du thème en attendant
+                self.calques = None;
+                self.demande_calques = None;
+                self.appliquer(ctx);
+            }
+        }
         self.demander(ctx, fond, w as u32, h as u32);
+        if let Some(b) = &self.bureau {
+            bureau::copier(b, self.palette_base().clear_u32(), buf, w, h, self.position().unwrap_or_default(), &zones(ctx));
+            return;
+        }
         match &self.calques {
             Some(c) => fond::copier(c, buf, w, h, &zones(ctx)),
             None => buf.fill(self.palette_base().clear_u32()),
@@ -829,7 +915,10 @@ impl Habillage {
             self.taille = (w, h);
             self.taille_depuis = Instant::now();
         }
-        let dem = Demande { fond, w, h, teintes: self.teintes(), tour: self.tour };
+        // calé sur le bureau : la taille de la fenêtre ne compte pas, le fond d'écran si
+        let cale = self.suit_le_bureau();
+        let (w, h, tour) = if cale { (0, 0, self.version_bureau.load(Ordering::Acquire)) } else { (w, h, self.tour) };
+        let dem = Demande { fond, w, h, teintes: self.teintes(), tour };
         if self.demande_calques.as_ref() == Some(&dem) || self.en_cours.as_ref().is_some_and(|(d, _)| *d == dem) {
             return;
         }
@@ -846,12 +935,19 @@ impl Habillage {
         self.en_cours = Some((dem.clone(), cancel.clone()));
         let retour = self.retour.clone();
         let app = self.cache.clone();
+        // images nettes partagées entre les applis ; à part pour les tests et maquettes
+        let dossier = crate::paths::cache_dir(if app == self.identite.id { "Socle" } else { &app }).join("bureau");
+        let place = cale.then(|| self.position().unwrap_or_default());
         let ctx = ctx.clone();
         let _ = std::thread::Builder::new().name("socle-fond".into()).spawn(move || {
             let res = crate::catch(|| {
+                if let Some(o) = place {
+                    let (ecrans, resume) = bureau::preparer(&dossier, &bureau::lire()?, o, &dem.fond, dem.teintes, &cancel)?;
+                    return Ok((resume, None, Some(ecrans)));
+                }
                 let (chemin, reste) = fond::resoudre(&dem.fond.source, dem.tour, SystemTime::now());
                 let chemin = chemin.ok_or_else(|| tr!("aucune image trouvée pour ce fond").to_string())?;
-                fond::construire(&app, &chemin, dem.w, dem.h, &dem.fond, dem.teintes, &cancel).map(|c| (c, reste))
+                fond::construire(&app, &chemin, dem.w, dem.h, &dem.fond, dem.teintes, &cancel).map(|c| (c, reste, None))
             })
             .unwrap_or_else(|_| Err(tr!("image de fond illisible").to_string()));
             if !cancel.is_cancelled() {
@@ -1082,11 +1178,8 @@ impl Habillage {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let c = &mut self.apparence.couleurs;
-                for (texte, v) in [(tr!("Couleur principale"), &mut c.principale), (tr!("Couleur secondaire"), &mut c.secondaire)] {
-                    let mut col = super::hex(*v);
-                    if egui::color_picker::color_edit_button_srgba(ui, &mut col, egui::color_picker::Alpha::Opaque).changed() {
-                        *v = couleur_hex(col);
-                    }
+                for (id, texte, v) in [("principale", tr!("Couleur principale"), &mut c.principale), ("secondaire", tr!("Couleur secondaire"), &mut c.secondaire)] {
+                    selecteur::couleur(ui, &p, Id::unique("socle.couleur").with(id), v);
                     ui.label(texte);
                     ui.add_space(12.0);
                 }
@@ -1147,10 +1240,12 @@ impl Habillage {
             ui.spacing_mut().slider_width = (ui.available_width() - 140.0).clamp(120.0, 320.0);
             egui::Grid::new("socle.apparence").num_columns(2).spacing([18.0, 10.0]).show(ui, |ui| {
                 ui.label(tr!("Flou du fond"));
-                ui.add(egui::Slider::new(&mut f.flou, 0.0..=1.0).show_value(false));
+                let cale = self.suit_le_bureau() && f.source == Source::FondWindows;
+                let vitre = &mut self.apparence.vitre;
+                ui.add(egui::Slider::new(if cale { &mut vitre.flou } else { &mut f.flou }, 0.0..=1.0).show_value(false));
                 ui.end_row();
                 ui.label(tr!("Assombrir"));
-                ui.add(egui::Slider::new(&mut f.voile, 0.0..=0.9).show_value(false));
+                ui.add(egui::Slider::new(if cale { &mut vitre.voile } else { &mut f.voile }, 0.0..=0.9).show_value(false));
                 ui.end_row();
                 ui.label(tr!("Flou du verre"));
                 ui.add(egui::Slider::new(&mut f.flou_verre, 0.0..=1.0).custom_formatter(|x, _| if x <= 0.001 { tr!("net").to_string() } else { format!("{:.0} %", x * 100.0) }));
@@ -1158,11 +1253,11 @@ impl Habillage {
                 ui.label(tr!("Teinte du verre"));
                 ui.horizontal(|ui| {
                     // automatique : le curseur montre l'opacité réellement obtenue
-                    let mut v = if f.exact { f.verre } else { self.opacite_auto().unwrap_or(f.verre) };
+                    let mut v = if f.exact || cale { f.verre } else { self.opacite_auto().unwrap_or(f.verre) };
                     if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).custom_formatter(|x, _| format!("{:.0} %", x * 100.0))).changed() {
                         (f.verre, f.exact) = (v, true);
                     }
-                    if f.exact {
+                    if f.exact && !cale {
                         let (r, resp) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::click());
                         crate::icons::paint(ui.painter(), r.shrink(3.0), Icon::Refresh, if resp.hovered() { p.text } else { p.muted });
                         if resp.on_hover_text(tr!("Automatique")).clicked() {
@@ -1176,6 +1271,10 @@ impl Habillage {
                     }
                 });
                 ui.end_row();
+                // le cadrage du bureau est celui de Windows
+                if cale {
+                    return;
+                }
                 ui.label(tr!("Cadrage"));
                 let mut c = (f.cadrage == fond::Cadrage::Ajuster) as usize;
                 if crate::ui::segmented(ui, &p, &mut c, &[(None, tr!("Remplir")), (None, tr!("Ajuster"))]) {
@@ -1248,10 +1347,7 @@ impl Habillage {
                         *v = c;
                     }
                 }
-                let mut c = super::hex(*v);
-                if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).changed() {
-                    *v = couleur_hex(c);
-                }
+                selecteur::couleur(ui, &p, Id::unique("socle.couleur").with("accent"), v);
             }
         });
 
@@ -1362,10 +1458,7 @@ impl Habillage {
                         n.accent = (propre == 1).then_some(ModeAccent::Perso(0xC97CF0));
                     }
                     if let Some(ModeAccent::Perso(v)) = &mut n.accent {
-                        let mut c = super::hex(*v);
-                        if egui::color_picker::color_edit_button_srgba(ui, &mut c, egui::color_picker::Alpha::Opaque).changed() {
-                            *v = couleur_hex(c);
-                        }
+                        selecteur::couleur(ui, &p, Id::unique("socle.couleur").with("accent-nuit"), v);
                     }
                 });
                 ui.end_row();
@@ -1451,10 +1544,14 @@ impl Habillage {
         let cle = Arc::as_ptr(&c) as usize;
         if self.apercu.as_ref().is_none_or(|(k, _)| *k != cle) {
             let (tw, th) = (r.width() as usize * 2, r.height() as usize * 2);
+            // l'image d'un écran n'a pas les proportions de l'aperçu : rognée, pas écrasée
+            let (bw, bh) = (c.bw as usize, c.bh as usize);
+            let (lw, lh) = if self.bureau.is_some() { ((bh * tw / th).clamp(1, bw), (bw * th / tw).clamp(1, bh)) } else { (bw, bh) };
+            let (x0, y0) = ((bw - lw) / 2, (bh - lh) / 2);
             let mut px = Vec::with_capacity(tw * th * 4);
             for y in 0..th {
                 for x in 0..tw {
-                    let v = c.base[(y * c.bh as usize / th) * c.bw as usize + x * c.bw as usize / tw];
+                    let v = c.base[(y0 + y * lh / th) * bw + x0 + x * lw / tw];
                     px.extend_from_slice(&[(v >> 16) as u8, (v >> 8) as u8, v as u8, 255]);
                 }
             }

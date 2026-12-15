@@ -74,7 +74,7 @@ fn main() {
 
 /// Texture d'une image, chargée une fois puis gardée dans la mémoire d'egui.
 fn tex(ui: &Ui, nom: &str, chemin: PathBuf, taille: u32) -> TextureHandle {
-    let id = Id::new(("lecteur3-tex", nom));
+    let id = Id::unique(("lecteur3-tex", nom));
     if let Some(t) = ui.ctx().data(|d| d.get_temp::<TextureHandle>(id)) {
         return t;
     }
@@ -87,7 +87,7 @@ fn tex(ui: &Ui, nom: &str, chemin: PathBuf, taille: u32) -> TextureHandle {
 /// Bouton du socle peint à la main, avec survol réel (pointeur egui) et infobulle.
 #[allow(clippy::too_many_arguments)]
 fn btn(ui: &Ui, id: &str, r: Rect, g: Genre, st: EB, inv: bool, t: &str, ic: Option<Icon>, info: &str, p: &Palette) {
-    let resp = ui.interact(r, Id::new(("l3", id)), Sense::click());
+    let resp = ui.interact(r, Id::unique(("l3", id)), Sense::click());
     let st = EB { survol: st.survol || resp.hovered(), ..st };
     peindre_actuel(ui, r, g, st, inv, t, ic, p);
     if !info.is_empty() {
@@ -484,7 +484,7 @@ fn table(ui: &mut Ui, e: &mut Etat) {
     let infos2 = ["bleu-nuit.png · 4,1 Mo", "rive-herbes.jpg · 2,6 Mo", "ruban-gris.jpg · 2,0 Mo", "foret-reflet.jpg · 3,1 Mo", "bleu-jour.png · 5,8 Mo", "brume-matin.dng · 28,7 Mo", "", ""];
     for (i, r) in l1.iter().enumerate() {
         miniature(ui, e, mur(e, n1[i]), *r, 3.0);
-        let resp = ui.interact(*r, Id::new(("pl1", i)), Sense::click());
+        let resp = ui.interact(*r, Id::unique(("pl1", i)), Sense::click());
         let _ = resp.on_hover_text(infos1[i]);
         if i == 2 {
             ui.painter().rect_stroke(r.expand(4.0), cr(6.0), Stroke::new(2.0, acc), StrokeKind::Inside);
@@ -501,7 +501,7 @@ fn table(ui: &mut Ui, e: &mut Etat) {
             continue;
         }
         detail(ui, e, mur(e, n2[i].0), n2[i].1, *r, 3.0);
-        let resp = ui.interact(*r, Id::new(("pl2", i)), Sense::click());
+        let resp = ui.interact(*r, Id::unique(("pl2", i)), Sense::click());
         if resp.hovered() {
             ui.painter().rect_stroke(*r, cr(3.0), Stroke::new(1.5, Color32::WHITE.gamma_multiply(0.85)), StrokeKind::Inside);
         }
@@ -692,7 +692,7 @@ fn a_image(ui: &mut Ui, e: &mut Etat) {
     let (rs, _) = ligne_justifiee(x0, x1 - x0, ec.top() + 532.0, 8.0, &ratios);
     for (i, r) in rs.iter().enumerate() {
         detail(ui, e, mur(e, noms[i]), zones[i], *r, 2.0);
-        let resp = ui.interact(*r, Id::new(("ai", i)), Sense::click());
+        let resp = ui.interact(*r, Id::unique(("ai", i)), Sense::click());
         if i == 2 {
             ui.painter().rect_stroke(r.expand(4.0), cr(5.0), Stroke::new(2.0, acc), StrokeKind::Inside);
         } else if resp.hovered() {
@@ -808,7 +808,7 @@ fn a_document(ui: &mut Ui, e: &mut Etat) {
         if trouvees.contains(&(i + 1)) {
             ui.painter().rect_filled(Rect::from_min_size(pos2(r.left(), r.bottom() + 6.0), vec2(pw, 2.5)), cr(0.0), acc);
         }
-        let _ = ui.interact(r, Id::new(("pg", i)), Sense::click()).on_hover_text(format!("Page {}", i + 1));
+        let _ = ui.interact(r, Id::unique(("pg", i)), Sense::click()).on_hover_text(format!("Page {}", i + 1));
     }
 
     // bas à gauche : compteur de pages d'affiche, navigation ; bas à droite : conversion

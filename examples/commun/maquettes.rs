@@ -266,7 +266,6 @@ impl Runner {
             dessin(ui, etat);
         });
         self.mes.prochaine = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(Duration::MAX, |v| v.repaint_delay);
-        let mut out = out;
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         if g.surface.resize(w, h).is_err() {
             return;

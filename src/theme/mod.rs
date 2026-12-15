@@ -9,6 +9,8 @@ pub mod anim;
 pub mod couleur;
 
 #[cfg(feature = "habillage")]
+pub mod bureau;
+#[cfg(feature = "habillage")]
 pub mod fond;
 #[cfg(feature = "habillage")]
 pub mod habillage;
@@ -17,7 +19,11 @@ pub mod identite;
 #[cfg(feature = "habillage")]
 pub mod perso;
 #[cfg(feature = "habillage")]
-pub use habillage::{Apparence, CouleursTheme, Habillage, ModeAccent, ModeTheme, Retour, verre};
+pub mod pipette;
+#[cfg(feature = "habillage")]
+pub mod selecteur;
+#[cfg(feature = "habillage")]
+pub use habillage::{Apparence, CouleursTheme, Habillage, Vitre, ModeAccent, ModeTheme, Retour, verre};
 #[cfg(feature = "habillage")]
 pub use perso::{Densite, ModeNuit, ProfilNuit};
 
