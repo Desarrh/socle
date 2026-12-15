@@ -20,6 +20,14 @@ pub fn cache_dir(app: &str) -> PathBuf {
     env_dir("LOCALAPPDATA").join(app)
 }
 
+/// Date et heure locales pour un nom de fichier : `2026-12-15 19h04m12`.
+#[cfg(feature = "habillage")]
+pub fn horodatage() -> String {
+    let mut t: windows_sys::Win32::Foundation::SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
+    format!("{:04}-{:02}-{:02} {:02}h{:02}m{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
 /// Résultat de [`migrer`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum Migration {

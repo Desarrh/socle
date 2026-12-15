@@ -596,9 +596,18 @@ pub struct Veille {
 }
 
 /// Évènement Windows, fermé par le dernier qui s'en sert.
-struct Evenement(isize);
+pub(super) struct Evenement(pub(super) isize);
 
 impl Evenement {
+    /// Reste déclenché une fois qu'il l'est.
+    pub(super) fn manuel() -> Evenement {
+        Evenement(unsafe { windows_sys::Win32::System::Threading::CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) } as isize)
+    }
+
+    pub(super) fn declencher(&self) {
+        unsafe { windows_sys::Win32::System::Threading::SetEvent(self.0 as _) };
+    }
+
     fn attendre(&self) {
         use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
         unsafe { WaitForSingleObject(self.0 as _, INFINITE) };
@@ -658,7 +667,7 @@ impl Veille {
 impl Drop for Veille {
     fn drop(&mut self) {
         self.fin.store(true, Ordering::Release);
-        unsafe { windows_sys::Win32::System::Threading::SetEvent(self.evenement.0 as _) };
+        self.evenement.declencher();
     }
 }
 

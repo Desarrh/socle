@@ -281,3 +281,7 @@ Rechercher = Check now
 Tout mettre à jour = Update all
 Ouvre Copper, qui met à jour toutes les applis installées = Opens Copper, which updates every installed app
 Vérifier une fois par jour = Check once a day
+Image du fond introuvable : {f} = Background image not found: {f}
+fichier trop gros = file too big
+Thème importé sans fond : ce fichier n'en contient pas = Theme imported without a background: this file doesn't include one
+Thème importé sans son image de fond, introuvable : {f} = Theme imported without its background image, which wasn't found: {f}

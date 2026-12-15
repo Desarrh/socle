@@ -29,7 +29,7 @@ use egui::{Color32, Context, CornerRadius, Frame, Id, InnerResponse, Margin, Rec
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -101,6 +101,23 @@ fn type_de_source(s: &Source) -> &'static str {
     }
 }
 
+/// Ce qu'une appli tient de son identité et qui se voit : couleurs de base, teinte du verre,
+/// accent. Il voyage avec un thème, pour que l'appli qui le reçoit ait le même aspect que celle qui
+/// l'envoie. Couleurs `0xRRGGBB`, sombre puis clair.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Aspect {
+    /// Gris neutres au lieu du crème et du bleu nuit.
+    pub neutre: bool,
+    /// Teinte du verre ; `None` = surface du thème.
+    pub verre: Option<(u32, u32)>,
+    /// Accent quand l'image n'en donne pas, ou « De l'appli » ; `None` = celui de l'appli.
+    pub accent: Option<(u32, u32)>,
+    /// Accent tiré de cette image par l'appli qui envoie (il dépend un peu de la taille de la
+    /// fenêtre).
+    pub accent_image: Option<(PathBuf, u32)>,
+}
+
 /// Réglages d'apparence, à garder dans les réglages de l'appli (`#[serde(default)]`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -131,6 +148,8 @@ pub struct Apparence {
     pub derniers_fonds: BTreeMap<String, Source>,
     /// Image du fond « Windows » calé sur le bureau.
     pub vitre: Vitre,
+    /// Aspect de l'appli d'où vient le thème ; `None` = celui de cette appli.
+    pub aspect: Option<Aspect>,
 }
 
 impl Default for Apparence {
@@ -150,6 +169,7 @@ impl Default for Apparence {
             couleurs: CouleursTheme::default(),
             derniers_fonds: BTreeMap::new(),
             vitre: Vitre::default(),
+            aspect: None,
         }
     }
 }
@@ -234,6 +254,11 @@ pub struct Habillage {
     veille: Option<Veille>,
     /// Le socle redessine lui-même le fond pendant les déplacements ([`Habillage::suivre`]).
     suivi: bool,
+    /// Prévient quand une appli partage un thème (`None` : pas encore lancé).
+    guetteur: Option<Option<perso::Guetteur>>,
+    partage_bouge: Arc<AtomicBool>,
+    /// Export en cours : réponse posée par son thread.
+    export: Option<Arc<Mutex<Option<Result<String, String>>>>>,
 }
 
 fn id_zones() -> Id {
@@ -289,6 +314,9 @@ impl Habillage {
             version_bureau: Arc::new(AtomicU64::new(0)),
             veille: None,
             suivi: false,
+            guetteur: None,
+            partage_bouge: Arc::new(AtomicBool::new(false)),
+            export: None,
         };
         h.sombre = h.theme_voulu(ctx);
         h.pal = h.palette_base();
@@ -307,6 +335,7 @@ impl Habillage {
     pub fn set_dossier_socle(&mut self, d: PathBuf) {
         self.dossier_socle = d;
         self.verif = None;
+        self.guetteur = None;
     }
 
     /// Fichier du niveau d'écran du Centre (`%LOCALAPPDATA%\Centre\niveau-ecran.txt`).
@@ -458,6 +487,27 @@ impl Habillage {
         self.palette_perso().1 < couleur::CONTRASTE_TEXTE
     }
 
+    /// Aspect en vigueur : celui du thème reçu, sinon celui de l'appli.
+    fn aspect(&self) -> Aspect {
+        let i = &self.identite;
+        let mut a = self.apparence.aspect.clone().unwrap_or_else(|| Aspect { neutre: i.perso.neutre, verre: i.perso.verre.map(|(s, c)| (couleur_hex(s), couleur_hex(c))), ..Aspect::default() });
+        a.accent.get_or_insert((couleur_hex(i.accent_sombre), couleur_hex(i.accent_clair)));
+        a
+    }
+
+    /// Accent quand ni l'image ni l'utilisateur n'en donnent.
+    fn accent_de_base(&self) -> Color32 {
+        let (s, c) = self.aspect().accent.unwrap_or_default();
+        super::hex(if self.sombre { s } else { c })
+    }
+
+    /// Accent tiré de l'image affichée.
+    fn accent_de_l_image(&self) -> Option<Color32> {
+        let c = self.calques.as_ref()?;
+        let recu = self.apparence.aspect.as_ref().and_then(|a| a.accent_image.as_ref()).filter(|(p, _)| c.chemin.as_ref() == Some(p));
+        recu.map(|(_, v)| super::hex(*v)).or(c.accent)
+    }
+
     /// Palette du thème avant habillage : crème / bleu nuit, ou gris neutres si l'identité le
     /// demande (verre d'outil façon acrylique).
     pub fn palette_base(&self) -> Palette {
@@ -465,7 +515,7 @@ impl Habillage {
             return self.palette_perso().0;
         }
         let mut p = super::palette(self.sombre);
-        if self.identite.perso.neutre {
+        if self.aspect().neutre {
             use super::hex;
             if self.sombre {
                 (p.bg, p.chrome, p.surface, p.side, p.code) = (hex(0x111317), hex(0x0D0F12), hex(0x1A1D23), hex(0x16181D), hex(0x0D0F12));
@@ -631,7 +681,7 @@ impl Habillage {
     pub fn teintes(&self) -> Teintes {
         let p = self.palette_base();
         // le texte le moins contrasté (muted) sert de critère : tout le texte reste lisible
-        let verre = self.identite.perso.verre.map_or(p.surface, |(s, c)| if self.sombre { s } else { c });
+        let verre = self.aspect().verre.map_or(p.surface, |(s, c)| super::hex(if self.sombre { s } else { c }));
         Teintes { fond: p.bg, verre, texte: p.muted }
     }
 
@@ -685,8 +735,11 @@ impl Habillage {
     /// Thème partagé et niveau du Centre : à la 1re image puis au plus toutes les 5 s, et
     /// seulement pendant que l'appli dessine (aucune minuterie).
     fn verifier(&mut self, ctx: &Context) {
+        if self.guetteur.is_none() {
+            self.guetter(ctx);
+        }
         let maintenant = Instant::now();
-        if self.verif.is_some_and(|t| maintenant < t) {
+        if !self.partage_bouge.swap(false, Ordering::AcqRel) && self.verif.is_some_and(|t| maintenant < t) {
             return;
         }
         self.verif = Some(maintenant + Duration::from_secs(5));
@@ -723,34 +776,104 @@ impl Habillage {
         ctx.request_repaint();
     }
 
-    /// Prend un thème (importé ou partagé) en gardant les fonds propres aux vues.
-    fn adopter(&mut self, ctx: &Context, t: Apparence, partage: Option<u64>) {
-        let vues = std::mem::take(&mut self.apparence.vues);
-        let derniers_fonds = std::mem::take(&mut self.apparence.derniers_fonds);
+    /// Se fait réveiller quand une appli partage un thème : une fenêtre ouverte mais immobile
+    /// l'adopte aussi, sans minuterie.
+    fn guetter(&mut self, ctx: &Context) {
+        let d = &self.dossier_socle;
+        if !cfg!(test) {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let (bouge, ctx) = (self.partage_bouge.clone(), ctx.clone());
+        self.guetteur = Some(perso::Guetteur::new(d, move || {
+            bouge.store(true, Ordering::Release);
+            ctx.request_repaint();
+        }));
+    }
+
+    /// Prend un thème (importé ou partagé) : il remplace tout, fonds de vue compris, sinon ils le
+    /// masqueraient. L'ancienne apparence est gardée dans un fichier ([`perso::sauvegarder`]). Un
+    /// thème sans fond, ou dont l'image manque, laisse les fonds de l'appli comme ils sont.
+    fn adopter(&mut self, ctx: &Context, lu: perso::Lu, partage: Option<u64>) {
+        let _ = perso::sauvegarder(&self.dossier_socle, self.identite.id, &self.apparence);
         let vu = partage.unwrap_or(self.apparence.partage_vu);
-        self.apparence = Apparence { vues, derniers_fonds, partage_vu: vu, ..t };
+        let avant = std::mem::take(&mut self.apparence);
+        let mut t = lu.theme;
+        if !lu.complet {
+            t.derniers_fonds = avant.derniers_fonds;
+            if lu.manque == perso::Manque::Rien {
+                t.vues.clear();
+            } else {
+                (t.fond, t.vues) = (avant.fond, avant.vues);
+            }
+        }
+        self.apparence = Apparence { partage_vu: vu, ..t };
         self.modifie = true;
         self.verif = None;
         self.rafraichir(ctx);
     }
 
-    /// Thème courant (sans les fonds propres aux vues).
+    /// Thème tel qu'il se voit dans la vue courante : son fond, et les valeurs par défaut de
+    /// l'appli écrites en clair, pour donner le même aspect partout.
     pub fn theme(&self) -> Apparence {
-        perso::portable(&self.apparence)
+        let mut fond = self.fond_actif();
+        match &fond.source {
+            // « Image » choisie sans image : c'est la couleur du thème que l'on voit
+            Source::Image { chemin } if chemin.as_os_str().is_empty() => fond.source = Source::Uni,
+            Source::Dossier { chemin, .. } if chemin.as_os_str().is_empty() => fond.source = Source::Uni,
+            _ => {}
+        }
+        let image = self.calques.as_ref().and_then(|c| Some((c.chemin.clone()?, couleur_hex(self.accent_de_l_image()?))));
+        let aspect = Aspect { accent_image: image.filter(|(p, _)| matches!(&fond.source, Source::Image { chemin } if chemin == p)), ..self.aspect() };
+        Apparence { fond: Some(fond), theme: Some(self.mode_theme_jour()), arrondi: Some(self.arrondi()), aspect: Some(aspect), ..perso::portable(&self.apparence) }
     }
 
-    /// Exporte le thème dans `%APPDATA%\Socle\themes\<nom>.json`.
+    /// Thème à mettre dans un fichier : un dossier en diaporama n'existe pas ailleurs, on prend
+    /// l'image affichée.
+    fn theme_a_exporter(&self) -> Apparence {
+        let mut t = self.theme();
+        if let Some(f) = &mut t.fond
+            && matches!(f.source, Source::Dossier { .. })
+        {
+            f.source = match self.calques.as_ref().and_then(|c| c.chemin.clone()) {
+                Some(chemin) => Source::Image { chemin },
+                None => Source::Uni,
+            };
+        }
+        t
+    }
+
+    /// Exporte le thème dans `%APPDATA%\Socle\themes\<nom>.json`, image de fond comprise. Peut
+    /// prendre une demi-seconde avec une grande image (l'onglet Apparence le fait sur un thread).
     pub fn exporter_theme(&mut self, nom: &str) -> Result<PathBuf, String> {
-        let p = perso::exporter(&self.dossier_socle, nom, &self.apparence)?;
+        let p = perso::exporter(&self.dossier_socle, nom, &self.theme_a_exporter())?;
         self.themes = None;
         Ok(p)
     }
 
-    /// Importe un thème (fichier `.json`) ; les fonds propres aux vues sont gardés.
-    pub fn importer_theme(&mut self, ctx: &Context, chemin: &std::path::Path) -> Result<(), String> {
-        let t = perso::lire_theme(chemin)?;
-        self.adopter(ctx, t, None);
-        Ok(())
+    /// Export depuis l'onglet : sur un thread, le message arrive à la fin.
+    fn exporter_en_fond(&mut self, ctx: &Context, nom: String) {
+        let reponse: Arc<Mutex<Option<Result<String, String>>>> = Arc::default();
+        let (d, t, r, ctx) = (self.dossier_socle.clone(), self.theme_a_exporter(), reponse.clone(), ctx.clone());
+        self.message = None;
+        self.export = Some(reponse);
+        std::thread::spawn(move || {
+            let res = crate::catch(|| perso::exporter(&d, &nom, &t)).unwrap_or_else(|_| Err(tr!("image de fond illisible").into()));
+            *r.lock().unwrap_or_else(|e| e.into_inner()) = Some(res.map(|_| tr!("Exporté : {nom}", nom = perso::nom_de_fichier(&nom))));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Importe un thème (fichier `.json`) : il remplace tout, fonds de vue compris. Rend la phrase
+    /// à montrer, qui dit ce qui manque.
+    pub fn importer_theme(&mut self, ctx: &Context, chemin: &std::path::Path) -> Result<String, String> {
+        let lu = perso::lire_theme(chemin, &self.dossier_socle)?;
+        let dit = match &lu.manque {
+            perso::Manque::Rien => tr!("Thème importé").to_string(),
+            perso::Manque::Fond => tr!("Thème importé sans fond : ce fichier n'en contient pas").to_string(),
+            perso::Manque::Image(f) => tr!("Thème importé sans son image de fond, introuvable : {f}", f = f),
+        };
+        self.adopter(ctx, lu, None);
+        Ok(dit)
     }
 
     /// Thèmes exportés (nom, fichier), lus une fois puis gardés.
@@ -760,9 +883,9 @@ impl Habillage {
     }
 
     /// « Appliquer à toutes mes applis » : écrit `%APPDATA%\Socle\theme-partage.json`, que
-    /// chaque appli adopte à sa prochaine image (au plus 5 s après).
+    /// chaque appli ouverte adopte aussitôt, et les autres dès qu'elles se montrent.
     pub fn partager_theme(&mut self) -> Result<(), String> {
-        let h = perso::partager(&self.dossier_socle, &self.apparence, self.apparence.partage_vu)?;
+        let h = perso::partager(&self.dossier_socle, &self.theme(), self.apparence.partage_vu)?;
         self.apparence.partage_vu = h;
         self.modifie = true;
         Ok(())
@@ -776,8 +899,8 @@ impl Habillage {
         let image = self.avec_image();
         let accent = match self.mode_accent() {
             ModeAccent::Perso(v) => couleur::accent_lisible(super::hex(v), base.surface),
-            ModeAccent::Image => self.calques.as_ref().filter(|_| image).and_then(|c| c.accent).unwrap_or(self.identite.accent(self.sombre)),
-            ModeAccent::Appli => self.identite.accent(self.sombre),
+            ModeAccent::Image => self.accent_de_l_image().filter(|_| image).unwrap_or(self.accent_de_base()),
+            ModeAccent::Appli => self.accent_de_base(),
         };
         // couleurs choisies : l'accent de l'image ou de l'appli est ajusté à leurs surfaces
         let accent = if self.mode_theme() == ModeTheme::Perso { couleur::accent_lisible(accent, base.surface) } else { accent };
@@ -1381,7 +1504,13 @@ impl Habillage {
             if crate::ui::segmented(ui, &p, &mut i, &[(Some(Icon::Image), tr!("De l'image")), (Some(self.identite.icone), tr!("De l'appli")), (None, tr!("Choisi"))]) {
                 self.apparence.accent = match i {
                     0 => ModeAccent::Image,
-                    1 => ModeAccent::Appli,
+                    1 => {
+                        // choisi ici : l'accent de cette appli, plus celui d'un thème reçu
+                        if let Some(a) = &mut self.apparence.aspect {
+                            a.accent = None;
+                        }
+                        ModeAccent::Appli
+                    }
                     _ => ModeAccent::Perso(couleur_hex(p.accent)),
                 };
             }
@@ -1424,7 +1553,7 @@ impl Habillage {
         let avant = self.apparence.clone();
         let json = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json"))));
         if let Some(j) = json {
-            self.message = Some(self.importer_theme(&ctx, &j).map(|_| tr!("Thème importé").to_string()));
+            self.message = Some(self.importer_theme(&ctx, &j));
         }
         let titre = |ui: &mut Ui, t: &str| {
             ui.label(egui::RichText::new(t).size(super::taille::TITRE).strong());
@@ -1530,13 +1659,17 @@ impl Habillage {
             });
         });
 
+        let fini = self.export.as_ref().and_then(|e| e.lock().unwrap_or_else(|e| e.into_inner()).take());
+        if let Some(r) = fini {
+            (self.message, self.export, self.themes) = (Some(r), None, None);
+        }
         ui.add_space(14.0);
         titre(ui, tr!("Thèmes"));
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.nom_theme).hint_text(tr!("Nom")).desired_width(170.0));
             if icone(ui, &p, Icon::Save, tr!("Exporter")) && !self.nom_theme.trim().is_empty() {
                 let nom = self.nom_theme.clone();
-                self.message = Some(self.exporter_theme(&nom).map(|_| tr!("Exporté : {nom}", nom = perso::nom_de_fichier(&nom))));
+                self.exporter_en_fond(&ctx, nom);
             }
             ui.add_space(8.0);
             if ui.add(egui::Button::new(tr!("Appliquer à toutes mes applis"))).on_hover_text(tr!("Chaque appli l'adopte à sa prochaine image")).clicked() {
@@ -1549,7 +1682,7 @@ impl Habillage {
             ui.horizontal_wrapped(|ui| {
                 for (n, chemin) in &liste {
                     if ui.button(n).on_hover_text(tr!("Appliquer")).clicked() {
-                        self.message = Some(self.importer_theme(&ctx, chemin).map(|_| tr!("Thème importé").to_string()));
+                        self.message = Some(self.importer_theme(&ctx, chemin));
                     }
                 }
             });
@@ -1560,7 +1693,7 @@ impl Habillage {
             let entree = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (icone(ui, &p, Icon::Open, tr!("Importer")) || entree) && !self.chemin_theme.trim().is_empty() {
                 let c = PathBuf::from(self.chemin_theme.trim().trim_matches('"'));
-                self.message = Some(self.importer_theme(&ctx, &c).map(|_| tr!("Thème importé").to_string()));
+                self.message = Some(self.importer_theme(&ctx, &c));
             }
         });
         match &self.message {
@@ -1795,6 +1928,172 @@ mod tests {
         out.textures_delta.clear();
     }
 
+    /// Une image qui a une couleur vive, dans `d`.
+    fn photo(d: &std::path::Path, nom: &str, w: u32, h: u32) -> PathBuf {
+        let p = d.join(nom);
+        std::fs::create_dir_all(d).unwrap();
+        image::RgbImage::from_fn(w, h, |x, y| image::Rgb([230, (x * 90 / w) as u8, (y * 60 / h) as u8])).save(&p).unwrap();
+        p
+    }
+
+    /// Les sept applis, chacune avec son identité.
+    fn applis() -> Vec<Identite> {
+        use super::super::identite::*;
+        vec![EXPLORATEUR, LANCEUR, MEMOIRE, CENTRE, LECTEUR, VIGIE, TACHES]
+    }
+
+    /// Réglages de l'utilisateur dans Files : l'image est le fond de la vue « bureau ».
+    fn reglages_files(img: &std::path::Path) -> Apparence {
+        let mut a = Apparence { police: Some("Arial".into()), theme: Some(ModeTheme::Sombre), ..Apparence::default() };
+        a.vues.insert("bureau".into(), Fond { source: Source::Image { chemin: img.to_path_buf() }, flou: 0.0, voile: 0.0, verre: 0.65, exact: true, flou_verre: 0.17, ..Fond::default() });
+        a
+    }
+
+    fn appli(ctx: &Context, i: Identite, a: Apparence, socle: &std::path::Path) -> Habillage {
+        let mut h = Habillage::new(ctx, i, a, true);
+        h.set_dossier_socle(socle.to_path_buf());
+        h.set_dossier_cache(&format!("SocleTest072-{}", std::process::id()));
+        h
+    }
+
+    /// Ce que l'utilisateur voit : couleurs, coins, fond, police, densité.
+    fn aspect(h: &Habillage) -> (Palette, u8, Fond, Option<String>, Densite, f32) {
+        (*h.palette(), h.arrondi(), h.fond_affiche(), h.apparence.police.clone(), h.apparence.densite, h.apparence.taille_texte)
+    }
+
+    /// Dessine jusqu'à ce que le fond soit prêt.
+    fn attendre_fond(ctx: &Context, h: &mut Habillage) {
+        let fin = Instant::now() + Duration::from_secs(10);
+        let mut buf = vec![0u32; 64 * 48];
+        loop {
+            image(ctx, h);
+            h.composer(ctx, &mut buf, 64, 48);
+            if h.fond_affiche().source.est_uni() || h.calques.is_some() || Instant::now() > fin {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(h.erreur().is_none(), "{:?}", h.erreur());
+        image(ctx, h);
+    }
+
+    /// Retour de l'utilisateur : « quand je fais appliquer à toutes mes applis, que ça mette dans
+    /// toutes les applis le thème en question ».
+    #[test]
+    fn partage_meme_aspect_dans_les_sept_applis() {
+        let d = dossier("partage-aspect");
+        let ctx = Context::default();
+        let img = photo(&d, "mon image.png", 320, 200);
+        let mut files = appli(&ctx, applis()[0], reglages_files(&img), &d);
+        files.vue("bureau");
+        attendre_fond(&ctx, &mut files);
+        files.partager_theme().unwrap();
+        let voulu = aspect(&files);
+        assert!(matches!(&voulu.2.source, Source::Image { chemin } if *chemin == img));
+        for i in applis().into_iter().skip(1) {
+            // chaque appli a déjà ses propres réglages, fond de vue compris
+            let mut a = Apparence { fond: Some(Fond::default()), arrondi: Some(3), accent: ModeAccent::Perso(0x00FF00), ..Apparence::default() };
+            a.vues.insert("table".into(), Fond { source: Source::Spotlight, ..Fond::default() });
+            let mut h = appli(&ctx, i, a, &d);
+            h.vue("table");
+            attendre_fond(&ctx, &mut h);
+            assert!(aspect(&h) == voulu, "{} :\n{:?}\nau lieu de\n{:?}", i.nom, aspect(&h), voulu);
+            assert!(h.modifie(), "à enregistrer");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// L'image donne un accent un peu différent selon la taille de la fenêtre : celui de l'envoi
+    /// est gardé, jusqu'à ce que l'on change d'image.
+    #[test]
+    fn partage_meme_accent_quelle_que_soit_la_fenetre() {
+        let d = dossier("partage-accent");
+        let ctx = Context::default();
+        let (img, autre) = (photo(&d, "a.png", 320, 200), photo(&d, "b.png", 200, 320));
+        let mut e = appli(&ctx, applis()[0], reglages_files(&img), &d);
+        e.vue("bureau");
+        attendre_fond(&ctx, &mut e);
+        let mut t = e.theme();
+        let x = t.aspect.as_mut().unwrap().accent_image.as_mut().expect("accent de l'image");
+        assert_eq!(x.0, img);
+        x.1 = 0x12D4A0; // comme si l'envoi avait trouvé une autre couleur
+        let mut h = appli(&ctx, applis()[3], t, &d);
+        attendre_fond(&ctx, &mut h);
+        assert_eq!(h.palette().accent, super::super::hex(0x12D4A0));
+        h.utiliser(&ctx, autre);
+        h.calques = None;
+        attendre_fond(&ctx, &mut h);
+        assert_ne!(h.palette().accent, super::super::hex(0x12D4A0));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Retour de l'utilisateur : « quand je fais importer le thème, ça n'applique pas le nouveau ».
+    #[test]
+    fn import_remplace_tout_et_garde_une_sauvegarde() {
+        let (d, d2) = (dossier("import"), dossier("import-ailleurs"));
+        let ctx = Context::default();
+        let img = photo(&d, "mon image.png", 320, 200);
+        let mut files = appli(&ctx, applis()[0], reglages_files(&img), &d);
+        files.vue("bureau");
+        attendre_fond(&ctx, &mut files);
+        let f = files.exporter_theme("Dear").unwrap();
+        // dans Files lui-même : la vue « bureau » avait son propre fond
+        let mut avant = Apparence { arrondi: Some(2), ..Apparence::default() };
+        avant.vues.insert("bureau".into(), Fond { source: Source::Uni, ..Fond::default() });
+        let mut h = appli(&ctx, applis()[0], avant.clone(), &d2);
+        h.vue("bureau");
+        assert_eq!(h.importer_theme(&ctx, &f).unwrap(), "Thème importé");
+        attendre_fond(&ctx, &mut h);
+        let (a, b) = (aspect(&h), aspect(&files));
+        assert!((&a.0, a.1, &a.3) == (&b.0, b.1, &b.3), "{a:?}\nau lieu de\n{b:?}");
+        let Source::Image { chemin } = &a.2.source else { panic!("{:?}", a.2) };
+        assert!(chemin.starts_with(d2.join("images")) && std::fs::read(chemin).unwrap() == std::fs::read(&img).unwrap());
+        // la sauvegarde remet l'ancienne apparence, fond de vue compris
+        let s = std::fs::read_dir(d2.join("sauvegardes")).unwrap().flatten().next().unwrap().path();
+        h.importer_theme(&ctx, &s).unwrap();
+        assert_eq!(h.apparence, avant);
+        // ancien fichier (celui de l'utilisateur, v0.7.1) : pas de fond dedans, on le dit, et le
+        // sien reste
+        std::fs::write(d.join("vieux.json"), r#"{"fond":null,"vues":{},"accent":"image","theme":"sombre","police":"Arial","arrondi":null}"#).unwrap();
+        let dit = h.importer_theme(&ctx, &d.join("vieux.json")).unwrap();
+        assert!(dit.contains("sans fond") && h.apparence.police.as_deref() == Some("Arial"), "{dit}");
+        assert_eq!(h.apparence.vues, avant.vues);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    /// « Image » sans image choisie (cas réel de Clip) : envoyé comme la couleur unie que l'on voit.
+    #[test]
+    fn image_jamais_choisie_envoyee_comme_un_fond_uni() {
+        let d = dossier("partage-vide");
+        let ctx = Context::default();
+        let vide = Fond { source: Source::Image { chemin: PathBuf::new() }, ..Fond::default() };
+        let mut h = appli(&ctx, applis()[2], Apparence { fond: Some(vide), ..Apparence::default() }, &d);
+        h.partager_theme().unwrap();
+        assert_eq!(perso::lire_partage(&d).unwrap().1.theme.fond.unwrap().source, Source::Uni);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Sans rien de choisi, les défauts sont ceux de l'appli qui envoie, pas de celle qui reçoit.
+    #[test]
+    fn partage_des_valeurs_par_defaut() {
+        let ctx = Context::default();
+        for envoi in [super::super::identite::LANCEUR, super::super::identite::MEMOIRE, super::super::identite::TACHES] {
+            let d = dossier(&format!("partage-defaut-{}", envoi.id));
+            let a = Apparence { theme: None, fond: Some(Fond { source: Source::Uni, ..Fond::default() }), ..Apparence::default() };
+            let mut e = appli(&ctx, envoi, a, &d);
+            image(&ctx, &mut e);
+            e.partager_theme().unwrap();
+            for i in applis() {
+                let mut h = appli(&ctx, i, Apparence::default(), &d);
+                image(&ctx, &mut h);
+                assert!(aspect(&h) == aspect(&e), "{} → {}", envoi.nom, i.nom);
+                assert_eq!(h.teintes(), e.teintes(), "même teinte de verre");
+            }
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
     #[test]
     fn theme_partage_adopte() {
         let d = dossier("partage");
@@ -1814,11 +2113,14 @@ mod tests {
         image(&ctx, &mut a);
         assert_eq!(a.apparence.densite, Densite::Compacte, "l'appli qui partage ne se relit pas");
         image(&ctx, &mut b);
-        assert_eq!(b.apparence.densite, Densite::Normale, "pas avant 5 s");
-        b.verif = None;
-        image(&ctx, &mut b);
+        // prévenue par le système de fichiers, sans attendre les 5 s de la vérification
+        let fin = Instant::now() + Duration::from_secs(4);
+        while b.apparence.densite == Densite::Normale && Instant::now() < fin {
+            std::thread::sleep(Duration::from_millis(10));
+            image(&ctx, &mut b);
+        }
         assert_eq!((b.apparence.densite, b.apparence.accent, b.apparence.partage_vu), (Densite::Compacte, ModeAccent::Perso(0x3EE6A8), h));
-        assert!(b.apparence.vues.contains_key("dev"), "fonds de vue gardés");
+        assert!(b.apparence.vues.is_empty(), "les fonds de vue masqueraient le thème reçu");
         assert!(b.modifie());
         // déjà vu : un nouveau démarrage ne l'adopte pas une 2e fois
         let mut c = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence { partage_vu: h, ..Apparence::default() }, true);

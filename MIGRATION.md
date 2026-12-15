@@ -479,3 +479,36 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
 
 - **Appli qui vit fenêtre cachée** (zone de notification) : appeler une fois `maj.reveiller_par(move || { let _ = proxy.send_event(…); })`, et à ce réveil regarder `maj.terminee()` (enregistrer et quitter) et `maj.etat()` (annoncer un échec), même sans dessiner. Fenêtre cachée, egui n'annonce que la première demande d'image : la fin d'une installation pouvait passer inaperçue, et la nouvelle version quitter avant l'ancienne. Remplace les passes egui vides.
 - Après une mise à jour, `instance::start` attend l'ancienne instance 30 s, puis rend `Start::Alone` au lieu de lui transmettre les arguments : la nouvelle version ne quitte plus jamais au profit d'une ancienne qui se ferme.
+
+## 29. v0.7.2 : un thème partagé ou importé donne le même aspect partout
+
+- **Ce qui voyage** : l'aspect affiché dans la vue courante. Fond (image comprise), vitre, thème, couleurs, accent, coins, police, taille du texte, densité, animations, profil Nuit. Les valeurs par défaut de l'appli qui envoie sont écrites en clair, y compris ce qui vient de son identité (`Apparence::aspect` : gris neutres, teinte du verre, accent).
+- **À la réception**, tout est remplacé, fonds de vue compris. L'ancienne apparence est gardée dans `%APPDATA%\Socle\sauvegardes\<appli> <date>.json` (10 par appli), un fichier qui s'importe comme un thème.
+- **Fichier exporté** (`%APPDATA%\Socle\themes\<nom>.json`) : image jointe, réduite si elle dépasse 3 Mo. À l'import elle est posée dans `%APPDATA%\Socle\images`. Les anciens fichiers s'importent toujours ; le message dit si le fond ou l'image manque, et celui de l'appli reste alors en place.
+- **Adoption** : une appli ouverte est prévenue par Windows quand le thème partagé change et l'adopte aussitôt, sans minuterie ; cachée, réduite ou fermée, dès qu'elle dessine.
+- `Habillage::importer_theme` rend maintenant la phrase à afficher (`Result<String, String>`). `perso::lire_theme` et `lire_partage` rendent un `perso::Lu`.
+- **À faire dans une appli** : `tag = "v0.7.2"`. Puis chercher ce qui échappe au thème reçu : couleurs ou opacités fixées dans le code, accent lu dans l'identité (`theme::identite::X.accent…`) au lieu de `hab.palette().accent`, fond ou thème remis au démarrage selon l'appli. Après `hab.modifie()`, enregistrer `hab.apparence` en entier.
+
+### Format (pour une appli sans le socle)
+
+`%APPDATA%\Socle\theme-partage.json` : `{ "horodatage": <ms Unix>, "theme": { … } }`, remplacé d'un coup (renommage). L'adopter si `horodatage` est plus grand que le dernier vu, à garder dans ses réglages. Un fichier exporté a les champs de `theme` à la racine, plus `image`. Champs de `theme` (tous facultatifs, couleurs en entier `0xRRGGBB`) :
+
+| Champ | Valeur |
+|---|---|
+| `fond` | `null` (thème d'avant la v0.7.2 : garder le sien) ou `{ source, flou, voile, verre, exact, flou_verre, cadrage, ancre }` ; nombres de 0 à 1 |
+| `fond.source` | `{"type":"uni"}`, `{"type":"image","chemin":…}`, `{"type":"dossier","chemin":…,"minutes":…}`, `{"type":"fond-windows"}`, `{"type":"spotlight"}` |
+| `fond.flou`, `flou_verre` | 1 = 64 px et 40 px |
+| `fond.voile` | mélange vers la couleur de fond du thème |
+| `fond.verre`, `exact` | opacité des panneaux ; `exact: false` = au moins cette valeur, plus s'il le faut pour lire |
+| `fond.cadrage`, `ancre` | `"Remplir"` ou `"Ajuster"` ; point focal `[x, y]` |
+| `vitre` | `{ flou, voile, fixe }` : remplace `flou` et `voile` quand la source est `fond-windows` et que `fixe` est faux |
+| `theme` | `"auto"` (Windows), `"clair"`, `"sombre"`, `"perso"` |
+| `couleurs` | `{ principale, secondaire }`, pour `"perso"` : fond de la fenêtre, panneaux |
+| `accent` | `"image"`, `"appli"` ou `{"perso": couleur}` |
+| `aspect` | `{ neutre, verre: [sombre, clair] ou null, accent: [sombre, clair], accent_image: [chemin, couleur] ou null }` : avec `"image"`, prendre `accent_image` si c'est la même image, sinon `accent` ; avec `"appli"`, `accent` |
+| `arrondi` | rayon des coins, 0 à 24 |
+| `police`, `taille_texte`, `densite` | famille ou `null` (Segoe UI) ; 0,85 à 1,3 ; `"compacte"`, `"normale"`, `"aeree"` |
+| `animations`, `nuit` | booléen ; profil Nuit |
+| `image` (fichier exporté) | `{ nom, base64 }` : JPEG, PNG ou WebP |
+
+Couleurs de base : `theme::palette` (crème, bleu nuit), ou les gris de `Habillage::palette_base` si `aspect.neutre`.

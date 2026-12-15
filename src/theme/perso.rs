@@ -7,6 +7,7 @@
 //!   chaque appli s'il est plus récent que `Apparence::partage_vu` ;
 //! - `%LOCALAPPDATA%\Centre\niveau-ecran.txt` : une ligne `jour`, `soir` ou `nuit` (écrit par le Centre).
 
+use super::fond::Source;
 use super::habillage::{Apparence, ModeAccent, ModeTheme};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -124,9 +125,143 @@ struct Partage {
     theme: Apparence,
 }
 
+/// Un fichier de thème : l'apparence, et de quoi la retrouver sur un autre PC.
+#[derive(Serialize, Deserialize)]
+struct Fichier {
+    #[serde(flatten)]
+    theme: Apparence,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<ImageJointe>,
+    /// Sauvegarde d'une appli (fonds de vue compris) : tout est repris tel quel.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    complet: bool,
+}
+
+/// Image de fond jointe au thème.
+#[derive(Serialize, Deserialize)]
+struct ImageJointe {
+    nom: String,
+    /// Fichier JPEG, PNG ou WebP, en base 64.
+    base64: String,
+}
+
+/// Ce qui manque à un thème lu, à dire à l'utilisateur.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Manque {
+    Rien,
+    /// Fichier d'avant la v0.7.2, qui ne dit pas quel était le fond : celui de l'appli reste.
+    Fond,
+    /// L'image de fond n'est ni jointe ni à sa place : le fond de l'appli reste.
+    Image(String),
+}
+
+/// Un thème lu, prêt à être adopté.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lu {
+    pub theme: Apparence,
+    pub manque: Manque,
+    /// Vrai pour une sauvegarde : ses fonds de vue et ses valeurs absentes sont repris.
+    pub complet: bool,
+}
+
+/// Image jointe au-delà de laquelle elle est réduite (le thème reste facile à envoyer).
+const MAX_IMAGE: usize = 3 << 20;
+/// Côté le plus long d'une image réduite.
+const COTE_IMAGE: u32 = 3840;
+/// Fichier de thème refusé au-delà (aucun n'approche cette taille).
+const MAX_FICHIER: u64 = 64 << 20;
+
 /// Ce qui voyage dans un thème : tout sauf les fonds propres aux vues et la marque du partage.
+/// [`super::Habillage::theme`] y ajoute les valeurs par défaut de l'appli qui envoie.
 pub fn portable(a: &Apparence) -> Apparence {
     Apparence { vues: Default::default(), derniers_fonds: Default::default(), partage_vu: 0, ..a.clone() }
+}
+
+fn image_du_fond(a: &Apparence) -> Option<&Path> {
+    match a.fond.as_ref().map(|f| &f.source) {
+        Some(Source::Image { chemin }) => Some(chemin),
+        _ => None,
+    }
+}
+
+/// L'image de fond a changé de place : le thème la suit.
+fn deplacer_image(a: &mut Apparence, vers: &Path) {
+    if let Some(Source::Image { chemin }) = a.fond.as_mut().map(|f| &mut f.source) {
+        *chemin = vers.to_path_buf();
+    }
+    if let Some((chemin, _)) = a.aspect.as_mut().and_then(|x| x.accent_image.as_mut()) {
+        *chemin = vers.to_path_buf();
+    }
+}
+
+/// Format d'un fichier que toutes les applis savent lire, d'après son contenu.
+fn extension(octets: &[u8]) -> Option<&'static str> {
+    match image::guess_format(octets).ok()? {
+        image::ImageFormat::Jpeg => Some("jpg"),
+        image::ImageFormat::Png => Some("png"),
+        image::ImageFormat::WebP => Some("webp"),
+        _ => None,
+    }
+}
+
+/// Prépare l'image à joindre : telle quelle si elle est petite, sinon réduite en JPEG.
+fn joindre(chemin: &Path) -> Result<ImageJointe, String> {
+    let absente = || crate::tr!("Image du fond introuvable : {f}", f = chemin.display());
+    let taille = std::fs::metadata(chemin).map_err(|_| absente())?.len();
+    let mut octets = if taille <= MAX_IMAGE as u64 { std::fs::read(chemin).map_err(|_| absente())? } else { Vec::new() };
+    if extension(&octets).is_none() {
+        let img = crate::images::thumbnail(chemin, COTE_IMAGE, &crate::Cancel::new())?;
+        let rgb = image::DynamicImage::ImageRgba8(img).into_rgb8();
+        for qualite in [90, 80, 65] {
+            octets.clear();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut octets, qualite).encode_image(&rgb).map_err(|e| e.to_string())?;
+            if octets.len() <= MAX_IMAGE {
+                break;
+            }
+        }
+    }
+    Ok(ImageJointe { nom: chemin.file_stem().unwrap_or_default().to_string_lossy().into_owned(), base64: base64(&octets) })
+}
+
+/// Pose l'image jointe dans `<dossier>\images` (une seule fois par image) et rend sa place.
+fn poser_image(dossier: &Path, i: &ImageJointe) -> Option<PathBuf> {
+    let octets = de_base64(&i.base64)?;
+    let ext = extension(&octets)?;
+    let h = octets.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    let p = dossier.join("images").join(format!("{}-{h:016x}.{ext}", nom_de_fichier(&i.nom)));
+    if std::fs::metadata(&p).is_ok_and(|m| m.len() == octets.len() as u64) {
+        return Some(p);
+    }
+    crate::paths::write_atomic(&p, &octets).ok().map(|_| p)
+}
+
+const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn base64(o: &[u8]) -> String {
+    let mut s = String::with_capacity(o.len().div_ceil(3) * 4);
+    for c in o.chunks(3) {
+        let v = (c[0] as u32) << 16 | (c.get(1).copied().unwrap_or(0) as u32) << 8 | c.get(2).copied().unwrap_or(0) as u32;
+        for k in 0..4 {
+            s.push(if k <= c.len() { ALPHABET[(v >> (18 - 6 * k) & 63) as usize] as char } else { '=' });
+        }
+    }
+    s
+}
+
+fn de_base64(s: &str) -> Option<Vec<u8>> {
+    let s = s.trim().trim_end_matches('=').as_bytes();
+    let mut o = Vec::with_capacity(s.len() * 3 / 4);
+    for c in s.chunks(4) {
+        let mut v = 0u32;
+        for k in 0..4 {
+            v = v << 6 | c.get(k).map_or(Some(0), |b| ALPHABET.iter().position(|a| a == b).map(|p| p as u32))?;
+        }
+        if c.len() < 2 {
+            return None;
+        }
+        o.extend_from_slice(&v.to_be_bytes()[1..c.len()]);
+    }
+    Some(o)
 }
 
 /// Nom utilisable comme nom de fichier (lettres, chiffres, espace, `-`, `_`).
@@ -136,21 +271,73 @@ pub fn nom_de_fichier(nom: &str) -> String {
     if s.is_empty() { "theme".into() } else { s.chars().take(60).collect() }
 }
 
-/// Écrit `<dossier>\themes\<nom>.json`.
+/// Écrit `<dossier>\themes\<nom>.json`, image de fond jointe : le fichier suffit sur un autre PC.
+/// `a` vient de [`super::Habillage::theme`]. Peut réduire une grande image : à appeler sur un thread.
 pub fn exporter(dossier: &Path, nom: &str, a: &Apparence) -> Result<PathBuf, String> {
     let p = dossier.join("themes").join(format!("{}.json", nom_de_fichier(nom)));
-    let json = serde_json::to_vec_pretty(&portable(a)).map_err(|e| e.to_string())?;
+    let mut theme = portable(a);
+    let image = image_du_fond(&theme).map(joindre).transpose()?;
+    if let Some(i) = &image {
+        // le chemin ne dirait rien ailleurs, et montrerait le nom de l'utilisateur
+        deplacer_image(&mut theme, Path::new(&i.nom));
+    }
+    let json = serde_json::to_vec_pretty(&Fichier { theme, image, complet: false }).map_err(|e| e.to_string())?;
     crate::paths::write_atomic(&p, &json)?;
     Ok(p)
 }
 
-/// Lit un thème (fichier exporté, ou thème partagé).
-pub fn lire_theme(chemin: &Path) -> Result<Apparence, String> {
-    let s = std::fs::read_to_string(chemin).map_err(|e| format!("{} : {e}", chemin.display()))?;
-    if let Ok(p) = serde_json::from_str::<Partage>(&s) {
-        return Ok(p.theme.normalise());
+/// Lit un thème (fichier exporté, sauvegarde, ou thème partagé). L'image jointe est posée dans
+/// `<dossier>\images`.
+pub fn lire_theme(chemin: &Path, dossier: &Path) -> Result<Lu, String> {
+    let erreur = |e: String| format!("{} : {e}", chemin.display());
+    if std::fs::metadata(chemin).map_err(|e| erreur(e.to_string()))?.len() > MAX_FICHIER {
+        return Err(erreur(crate::tr!("fichier trop gros").into()));
     }
-    serde_json::from_str::<Apparence>(&s).map(Apparence::normalise).map_err(|e| format!("{} : {e}", chemin.display()))
+    let s = std::fs::read_to_string(chemin).map_err(|e| erreur(e.to_string()))?;
+    if let Ok(p) = serde_json::from_str::<Partage>(&s) {
+        return Ok(verifier(p.theme.normalise()));
+    }
+    let f: Fichier = serde_json::from_str(&s).map_err(|e| erreur(e.to_string()))?;
+    let mut theme = f.theme.normalise();
+    if f.complet {
+        return Ok(Lu { theme, manque: Manque::Rien, complet: true });
+    }
+    if let Some(i) = &f.image {
+        match poser_image(dossier, i) {
+            Some(p) => deplacer_image(&mut theme, &p),
+            None => return Ok(Lu { theme, manque: Manque::Image(i.nom.clone()), complet: false }),
+        }
+    }
+    Ok(verifier(theme))
+}
+
+/// Le thème a-t-il un fond, et son image est-elle là ?
+fn verifier(theme: Apparence) -> Lu {
+    let manque = match (&theme.fond, image_du_fond(&theme)) {
+        (None, _) => Manque::Fond,
+        (_, Some(p)) if !p.is_file() => Manque::Image(p.file_name().unwrap_or_default().to_string_lossy().into_owned()),
+        _ => Manque::Rien,
+    };
+    Lu { theme, manque, complet: false }
+}
+
+/// Garde l'apparence d'une appli avant qu'un thème la remplace :
+/// `<dossier>\sauvegardes\<appli> <date>.json` (les 10 dernières de chaque appli). Ce fichier
+/// s'importe comme un thème et remet tout, fonds de vue compris.
+pub fn sauvegarder(dossier: &Path, appli: &str, a: &Apparence) -> Result<PathBuf, String> {
+    let d = dossier.join("sauvegardes");
+    let date = crate::paths::horodatage();
+    let libre = (0..).map(|n| if n == 0 { format!("{appli} {date}.json") } else { format!("{appli} {date} {n}.json") }).map(|n| d.join(n)).find(|p| !p.exists());
+    let p = libre.unwrap_or_else(|| d.join(format!("{appli}.json")));
+    let json = serde_json::to_vec_pretty(&Fichier { theme: a.clone(), image: None, complet: true }).map_err(|e| e.to_string())?;
+    crate::paths::write_atomic(&p, &json)?;
+    let debut = format!("{appli} ");
+    let mut v: Vec<PathBuf> = std::fs::read_dir(&d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with(&debut))).collect();
+    v.sort();
+    for vieux in v.iter().rev().skip(10) {
+        let _ = std::fs::remove_file(vieux);
+    }
+    Ok(p)
 }
 
 /// Thèmes exportés : (nom, chemin), triés par nom.
@@ -168,7 +355,11 @@ pub fn themes(dossier: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// Écrit le thème partagé avec un horodatage (ms) plus récent que `deja_vu` ; le renvoie.
+/// Refuse si l'image de fond n'existe plus : les autres applis n'auraient rien à montrer.
 pub fn partager(dossier: &Path, a: &Apparence, deja_vu: u64) -> Result<u64, String> {
+    if let Some(p) = image_du_fond(a).filter(|p| !p.is_file()) {
+        return Err(crate::tr!("Image du fond introuvable : {f}", f = p.display()));
+    }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let horodatage = now.max(deja_vu + 1);
     let json = serde_json::to_vec_pretty(&Partage { horodatage, theme: portable(a) }).map_err(|e| e.to_string())?;
@@ -177,10 +368,51 @@ pub fn partager(dossier: &Path, a: &Apparence, deja_vu: u64) -> Result<u64, Stri
 }
 
 /// Thème partagé et son horodatage.
-pub fn lire_partage(dossier: &Path) -> Option<(u64, Apparence)> {
+pub fn lire_partage(dossier: &Path) -> Option<(u64, Lu)> {
     let s = std::fs::read_to_string(dossier.join(FICHIER_PARTAGE)).ok()?;
     let p: Partage = serde_json::from_str(&s).ok()?;
-    Some((p.horodatage, p.theme.normalise()))
+    Some((p.horodatage, verifier(p.theme.normalise())))
+}
+
+/// Attend que le dossier du thème partagé change et appelle `avertir` : une appli ouverte et
+/// immobile l'adopte sans minuterie. Le thread dort entre deux changements et s'arrête quand la
+/// valeur est libérée.
+pub struct Guetteur(Arc<super::bureau::Evenement>);
+
+impl Guetteur {
+    pub fn new(dossier: &Path, avertir: impl Fn() + Send + 'static) -> Option<Guetteur> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification};
+        use windows_sys::Win32::System::Threading::{INFINITE, WaitForMultipleObjects};
+        let d: Vec<u16> = dossier.as_os_str().encode_wide().chain([0]).collect();
+        let h = unsafe { FindFirstChangeNotificationW(d.as_ptr(), 0, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE) };
+        if h == INVALID_HANDLE_VALUE || h.is_null() {
+            return None;
+        }
+        let fin = Arc::new(super::bureau::Evenement::manuel());
+        let (h, f) = (h as isize, fin.clone());
+        let lance = std::thread::Builder::new().name("socle-theme-partage".into()).stack_size(128 * 1024).spawn(move || {
+            while unsafe { WaitForMultipleObjects(2, [f.0 as _, h as _].as_ptr(), 0, INFINITE) } == WAIT_OBJECT_0 + 1 {
+                avertir();
+                if unsafe { FindNextChangeNotification(h as _) } == 0 {
+                    break;
+                }
+            }
+            unsafe { FindCloseChangeNotification(h as _) };
+        });
+        if lance.is_err() {
+            unsafe { FindCloseChangeNotification(h as _) };
+            return None;
+        }
+        Some(Guetteur(fin))
+    }
+}
+
+impl Drop for Guetteur {
+    fn drop(&mut self) {
+        self.0.declencher();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -294,6 +526,16 @@ impl Apparence {
         self.arrondi = self.arrondi.map(|a| a.min(24));
         self.nuit.voile = if self.nuit.voile.is_finite() { self.nuit.voile.clamp(0.0, 0.6) } else { 0.25 };
         self.nuit.verre = self.nuit.verre.filter(|v| v.is_finite()).map(|v| v.clamp(0.0, 1.0));
+        let borne = |v: &mut f32, defaut: f32| *v = if v.is_finite() { v.clamp(0.0, 1.0) } else { defaut };
+        borne(&mut self.vitre.flou, 0.0);
+        borne(&mut self.vitre.voile, 0.0);
+        for f in self.fond.iter_mut().chain(self.vues.values_mut()) {
+            borne(&mut f.flou, 0.0);
+            borne(&mut f.voile, 0.0);
+            borne(&mut f.verre, 0.45);
+            borne(&mut f.flou_verre, 1.0);
+            f.ancre.iter_mut().for_each(|a| borne(a, 0.5));
+        }
         self
     }
 }
@@ -334,15 +576,128 @@ mod tests {
         a.partage_vu = 42;
         let p = exporter(&d, "Mon thème: nuit/2", &a).unwrap();
         assert_eq!(p.file_name().unwrap().to_string_lossy(), "Mon thème- nuit-2.json");
-        let b = lire_theme(&p).unwrap();
+        let b = lire_theme(&p, &d).unwrap();
+        assert_eq!((&b.manque, b.complet), (&Manque::Fond, false), "aucun fond dans ce thème");
+        let b = b.theme;
         assert!(b.vues.is_empty() && b.partage_vu == 0, "ni fonds de vue ni marque de partage");
         assert_eq!(b, portable(&a));
         assert_eq!(themes(&d).len(), 1);
         // bornes
         std::fs::write(d.join("x.json"), r#"{"taille_texte": 9.0, "arrondi": 200}"#).unwrap();
-        let c = lire_theme(&d.join("x.json")).unwrap();
+        let c = lire_theme(&d.join("x.json"), &d).unwrap().theme;
         assert_eq!((c.taille_texte, c.arrondi), (1.3, Some(24)));
-        assert!(lire_theme(&d.join("absent.json")).is_err());
+        assert!(lire_theme(&d.join("absent.json"), &d).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn base64_aller_retour() {
+        assert_eq!((base64(b""), base64(b"M"), base64(b"Ma"), base64(b"Man")), ("".into(), "TQ==".into(), "TWE=".into(), "TWFu".into()));
+        let o: Vec<u8> = (0..1000u32).map(|i| (i * 7 % 256) as u8).collect();
+        for n in [0, 1, 2, 3, 4, 998, 999, 1000] {
+            assert_eq!(de_base64(&base64(&o[..n])).as_deref(), Some(&o[..n]));
+        }
+        assert_eq!((de_base64("T"), de_base64("T*Fu")), (None, None));
+    }
+
+    fn avec_image(p: &Path) -> Apparence {
+        Apparence { fond: Some(super::super::fond::Fond { source: Source::Image { chemin: p.to_path_buf() }, ..Default::default() }), ..Apparence::default() }
+    }
+
+    #[test]
+    fn le_fichier_suffit_sur_un_autre_pc() {
+        let (a, b) = (dossier("pc-a"), dossier("pc-b"));
+        std::fs::create_dir_all(&a).unwrap();
+        let img = a.join("été à la mer.png");
+        image::RgbImage::from_fn(300, 200, |x, y| image::Rgb([x as u8, y as u8, 90])).save(&img).unwrap();
+        let origine = std::fs::read(&img).unwrap();
+        let f = exporter(&a, "mer", &avec_image(&img)).unwrap();
+        let json = std::fs::read_to_string(&f).unwrap();
+        assert!(!json.contains("socle-test-perso"), "aucun chemin de ce PC dans le fichier");
+        // l'autre PC n'a que le .json
+        std::fs::create_dir_all(&b).unwrap();
+        let recu = b.join("recu.json");
+        std::fs::rename(&f, &recu).unwrap();
+        std::fs::remove_dir_all(&a).unwrap();
+        let t = lire_theme(&recu, &b).unwrap();
+        assert_eq!(t.manque, Manque::Rien);
+        let posee = image_du_fond(&t.theme).unwrap().to_path_buf();
+        assert!(posee.starts_with(b.join("images")));
+        assert_eq!(std::fs::read(&posee).unwrap(), origine, "petite image : jointe telle quelle");
+        // deux imports : une seule copie
+        assert_eq!(image_du_fond(&lire_theme(&recu, &b).unwrap().theme), Some(posee.as_path()));
+        assert_eq!(std::fs::read_dir(b.join("images")).unwrap().count(), 1);
+        // image jointe abîmée : dit, pas d'erreur
+        let abime = json.replace("\"base64\": \"iVBOR", "\"base64\": \"AAAAA");
+        assert_ne!(abime, json);
+        std::fs::write(&recu, abime).unwrap();
+        assert_eq!(lire_theme(&recu, &b).unwrap().manque, Manque::Image("été à la mer".into()));
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn grande_image_reduite() {
+        let d = dossier("grande");
+        std::fs::create_dir_all(&d).unwrap();
+        let img = d.join("grande.bmp");
+        // bruit : le pire cas pour le JPEG
+        let mut g = 7u32;
+        image::RgbImage::from_fn(5000, 1500, |_, _| { g = g.wrapping_mul(1664525).wrapping_add(1013904223); image::Rgb([(g >> 24) as u8 / 2, (g >> 16) as u8 / 4, 60]) }).save(&img).unwrap();
+        let f = exporter(&d, "grande", &avec_image(&img)).unwrap();
+        let taille = std::fs::metadata(&f).unwrap().len();
+        assert!(taille < 8 << 20, "{} Mo", taille >> 20);
+        let t = lire_theme(&f, &d).unwrap();
+        let (w, h) = image::image_dimensions(image_du_fond(&t.theme).unwrap()).unwrap();
+        assert_eq!((w, h), (3840, 1152));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn image_absente_dite_des_l_envoi() {
+        let d = dossier("absente");
+        let a = avec_image(&d.join("partie.jpg"));
+        assert!(exporter(&d, "x", &a).unwrap_err().contains("partie.jpg"));
+        assert!(partager(&d, &a, 0).unwrap_err().contains("partie.jpg"));
+        assert!(!d.join(FICHIER_PARTAGE).exists(), "rien d'envoyé");
+        // ancien fichier, avec un chemin qui n'existe plus
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("vieux.json"), serde_json::to_vec(&a).unwrap()).unwrap();
+        assert_eq!(lire_theme(&d.join("vieux.json"), &d).unwrap().manque, Manque::Image("partie.jpg".into()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sauvegarde_complete_et_bornee() {
+        let d = dossier("sauvegarde");
+        let mut a = Apparence { arrondi: Some(7), ..Apparence::default() };
+        a.vues.insert("bureau".into(), Default::default());
+        let p = sauvegarder(&d, "Files", &a).unwrap();
+        let t = lire_theme(&p, &d).unwrap();
+        assert!(t.complet && t.theme == a && t.manque == Manque::Rien, "fonds de vue compris");
+        for _ in 0..14 {
+            sauvegarder(&d, "Files", &a).unwrap();
+        }
+        sauvegarder(&d, "Clip", &a).unwrap();
+        assert_eq!(std::fs::read_dir(d.join("sauvegardes")).unwrap().count(), 11, "10 de Files, 1 de Clip");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn guetteur_previent_puis_s_arrete() {
+        let d = dossier("guetteur");
+        std::fs::create_dir_all(&d).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let g = Guetteur::new(&d, move || { let _ = tx.send(()); }).unwrap();
+        assert!(rx.recv_timeout(std::time::Duration::from_millis(200)).is_err(), "rien tant que rien ne change");
+        partager(&d, &Apparence::default(), 0).unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(5)).expect("prévenu");
+        drop(g);
+        // le thread rend sa copie de `tx` en s'arrêtant
+        let fin = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while rx.recv_timeout(std::time::Duration::from_millis(50)) != Err(std::sync::mpsc::RecvTimeoutError::Disconnected) {
+            assert!(std::time::Instant::now() < fin, "le thread ne s'arrête pas");
+        }
+        assert!(Guetteur::new(&d.join("absent"), || {}).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -354,9 +709,9 @@ mod tests {
         let h = partager(&d, &a, u64::MAX - 10).unwrap();
         assert_eq!(h, u64::MAX - 9, "toujours plus récent que ce qu'on a vu");
         let (h2, b) = lire_partage(&d).unwrap();
-        assert_eq!((h2, b.densite), (h, Densite::Compacte));
+        assert_eq!((h2, b.theme.densite), (h, Densite::Compacte));
         // un thème partagé s'importe aussi comme un thème
-        assert_eq!(lire_theme(&d.join(FICHIER_PARTAGE)).unwrap().densite, Densite::Compacte);
+        assert_eq!(lire_theme(&d.join(FICHIER_PARTAGE), &d).unwrap().theme.densite, Densite::Compacte);
         let _ = std::fs::remove_dir_all(&d);
     }
 

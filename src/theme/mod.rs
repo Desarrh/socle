@@ -28,7 +28,7 @@ pub mod selecteur;
 #[doc(hidden)]
 pub mod suivi;
 #[cfg(feature = "habillage")]
-pub use habillage::{Apparence, CouleursTheme, Habillage, Vitre, ModeAccent, ModeTheme, Retour, verre};
+pub use habillage::{Apparence, Aspect, CouleursTheme, Habillage, Vitre, ModeAccent, ModeTheme, Retour, verre};
 #[cfg(feature = "habillage")]
 pub use perso::{Densite, ModeNuit, ProfilNuit};
 
