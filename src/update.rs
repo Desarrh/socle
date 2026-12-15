@@ -17,7 +17,7 @@
 //! antivirus, ou arrêté aussitôt : l'ancienne version est remise en place et l'erreur le dit.
 //! L'ancien ne peut pas rester ouvert plus longtemps (5 s par exemple) : il tient l'instance
 //! unique, les raccourcis globaux et l'icône de notification dont le nouveau a besoin, et le
-//! nouveau n'attend l'instance unique que 15 s. La suite est couverte par l'essai ci-dessous.
+//! nouveau n'attend l'instance unique que 30 s. La suite est couverte par l'essai ci-dessous.
 //!
 //! **Essai et retour arrière** (v0.1.6) : après l'installation, la nouvelle version est « à
 //! l'essai » (témoin `<exe>.essai`) et l'ancien exe `.old` est gardé. L'app appelle :

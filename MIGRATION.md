@@ -474,3 +474,8 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
   4. Un champ `maj: MiseAJour` (`MiseAJour::new(UPDATER, reglages.maj.clone())`) et un réglage `maj: socle::ui::maj::Reglages`. À chaque image : `if self.maj.debut(ctx) { réglages.maj = self.maj.reglages.clone(); enregistrer }`, `self.maj.pastille(ui, &pal)` dans une barre toujours visible, `self.maj.bandeau(ui, &pal)` en bas, et `if self.maj.terminee() { enregistrer puis quitter }`. `self.maj.bloc(ui, &pal)` en haut des réglages **et** de la fenêtre Apparence. Retirer l'ancien code de mise à jour.
   5. `copper::ecouter(move || …)` au démarrage : enregistrer et se fermer en moins de 15 s, sans question. `copper::Occupe::nouveau()` gardé tant qu'un travail n'est pas enregistré.
   6. Lire la ligne de commande par `update::arguments()`.
+
+## 28. v0.7.1
+
+- **Appli qui vit fenêtre cachée** (zone de notification) : appeler une fois `maj.reveiller_par(move || { let _ = proxy.send_event(…); })`, et à ce réveil regarder `maj.terminee()` (enregistrer et quitter) et `maj.etat()` (annoncer un échec), même sans dessiner. Fenêtre cachée, egui n'annonce que la première demande d'image : la fin d'une installation pouvait passer inaperçue, et la nouvelle version quitter avant l'ancienne. Remplace les passes egui vides.
+- Après une mise à jour, `instance::start` attend l'ancienne instance 30 s, puis rend `Start::Alone` au lieu de lui transmettre les arguments : la nouvelle version ne quitte plus jamais au profit d'une ancienne qui se ferme.

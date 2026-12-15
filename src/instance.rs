@@ -82,11 +82,12 @@ fn after_update() -> bool {
 /// Coût : ~0,1 ms en instance principale ; une attente seulement si l'autre instance
 /// est en train de démarrer (3 s au plus). Après une mise à jour, l'ancienne instance est en train de se
 /// fermer (elle enregistre, rend l'écran ou le son comme avant…) : on réessaie de prendre le mutex
-/// pendant 15 s au plus avant de lui transmettre quoi que ce soit.
+/// pendant 30 s au plus. Au-delà, `Start::Alone` : on démarre quand même. Lui transmettre les
+/// arguments et quitter laisserait l'utilisateur sans rien, puisqu'elle va se fermer.
 pub fn start(app: &str, args: &[String]) -> Start {
     let (mname, pipe) = names(app);
     let w = wide(&mname);
-    let deadline = Instant::now() + if after_update() { Duration::from_secs(15) } else { Duration::ZERO };
+    let deadline = Instant::now() + if after_update() { Duration::from_secs(30) } else { Duration::ZERO };
     loop {
         let h = unsafe { CreateMutexW(std::ptr::null(), 0, w.as_ptr()) };
         let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
@@ -99,7 +100,7 @@ pub fn start(app: &str, args: &[String]) -> Start {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    if forward(&pipe, args, Duration::from_secs(3)) { Start::Forwarded } else { Start::Alone }
+    if !after_update() && forward(&pipe, args, Duration::from_secs(3)) { Start::Forwarded } else { Start::Alone }
 }
 
 /// Une instance de `app` tourne-t-elle dans cette session ?

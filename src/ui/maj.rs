@@ -42,6 +42,9 @@ impl Default for Reglages {
     }
 }
 
+/// Réveille la boucle d'événements de l'appli, depuis n'importe quel thread.
+type Reveil = Arc<dyn Fn() + Send + Sync>;
+
 /// Réponse d'une recherche, posée par son thread.
 type Reponse = Arc<Mutex<Option<Result<Option<Release>, String>>>>;
 
@@ -64,6 +67,7 @@ pub struct MiseAJour {
     bloc_vu: bool,
     bloc_dessine: bool,
     modifie: bool,
+    reveil: Option<Reveil>,
 }
 
 fn maintenant() -> u64 {
@@ -77,7 +81,31 @@ fn en_test() -> bool {
 impl MiseAJour {
     /// Ne fait rien d'autre que se souvenir : la recherche part au premier [`debut`](Self::debut).
     pub fn new(u: Updater, reglages: Reglages) -> Self {
-        MiseAJour { u, reglages, installation: Installation::default(), dispo: None, reponse: None, erreur: None, prochaine: None, copper: None, bloc_vu: false, bloc_dessine: false, modifie: false }
+        MiseAJour { u, reglages, installation: Installation::default(), dispo: None, reponse: None, erreur: None, prochaine: None, copper: None, bloc_vu: false, bloc_dessine: false, modifie: false, reveil: None }
+    }
+
+    /// Appli qui vit fenêtre cachée : `f` réveille sa boucle d'événements (`proxy.send_event(…)`),
+    /// qui doit alors regarder [`terminee`](Self::terminee) et [`etat`](Self::etat) même sans
+    /// dessiner. Fenêtre cachée, `request_repaint` ne suffit pas : tant qu'aucune image n'est faite,
+    /// egui n'annonce que la première demande, et la fin d'une installation passerait inaperçue.
+    pub fn reveiller_par(&mut self, f: impl Fn() + Send + Sync + 'static) {
+        self.reveil = Some(Arc::new(f));
+    }
+
+    /// Ce qui prévient l'appli d'un changement.
+    fn prevenir(&self, ctx: &Context) -> impl Fn() + Send + Sync + 'static {
+        let (ctx, reveil) = (ctx.clone(), self.reveil.clone());
+        move || {
+            ctx.request_repaint();
+            if let Some(f) = &reveil {
+                f();
+            }
+        }
+    }
+
+    /// Où en est l'installation : pour annoncer un échec quand la fenêtre est cachée.
+    pub fn etat(&self) -> Etat {
+        self.installation.etat()
     }
 
     /// À appeler au début de chaque image. Cherche une fois par jour si c'est réglé ainsi (jamais
@@ -120,11 +148,11 @@ impl MiseAJour {
         if en_test() || cfg!(test) {
             return;
         }
-        let (u, ctx) = (self.u.clone(), ctx.clone());
+        let (u, prevenir) = (self.u.clone(), self.prevenir(ctx));
         std::thread::spawn(move || {
             let x = crate::catch(|| u.check()).unwrap_or_else(|_| Err(tr!("erreur interne").into()));
             *r.lock().unwrap_or_else(|e| e.into_inner()) = Some(x);
-            ctx.request_repaint();
+            prevenir();
         });
     }
 
@@ -136,8 +164,7 @@ impl MiseAJour {
     /// Installe la version trouvée (sans effet s'il n'y en a pas, ou si c'est déjà en cours).
     pub fn installer(&self, ctx: &Context) {
         if let Some(r) = &self.dispo {
-            let ctx = ctx.clone();
-            self.installation.lancer(&self.u, r, move || ctx.request_repaint());
+            self.installation.lancer(&self.u, r, self.prevenir(ctx));
         }
     }
 
@@ -399,6 +426,22 @@ mod tests {
         assert_eq!(textes(&mut m, |m, ui, p| m.pastille(ui, p)), ["v2.0.0"]);
         m.montrer(Some(release()), Etat::EnCours { etape: Etape::Telechargement, part: 0.42 }, false);
         assert_eq!(textes(&mut m, |m, ui, p| m.pastille(ui, p)), ["42 %"]);
+    }
+
+    #[test]
+    fn fenetre_cachee_chaque_changement_reveille_l_appli() {
+        // aucune image entre deux changements : egui seul n'annonce que le premier
+        let ctx = egui::Context::default();
+        let (vus, mieux) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+        let v = vus.clone();
+        ctx.set_request_repaint_callback(move |_| *v.lock().unwrap() += 1);
+        let mut m = MiseAJour::new(U, Reglages::default());
+        let w = mieux.clone();
+        m.reveiller_par(move || *w.lock().unwrap() += 1);
+        let p = m.prevenir(&ctx);
+        (0..5).for_each(|_| p());
+        assert!(*vus.lock().unwrap() < 5, "egui regroupe");
+        assert_eq!(*mieux.lock().unwrap(), 5);
     }
 
     #[test]
