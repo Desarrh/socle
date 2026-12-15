@@ -1,8 +1,9 @@
 //! Mise à jour depuis GitHub Releases (fusion de `explorateur/src/updater.rs` et
 //! `lecteur-universel/src/update.rs`, même mécanisme) :
 //! - au plus une fois par 24 h (`due`), en arrière-plan : `curl.exe` (fourni avec Windows 10/11)
-//!   interroge l'API ; aucune pile réseau dans l'exe ;
-//! - si `tag_name` est plus récent que la version compilée → bandeau « Installer » ;
+//!   lit la redirection de `releases/latest`, puis `SHA256SUMS` (v0.7.4 ; l'API, limitée à 60
+//!   requêtes par heure, n'est qu'un secours) ; aucune pile réseau dans l'exe ;
+//! - si cette version est plus récente que la version compilée → bandeau « Installer » ;
 //! - installation : droit d'écrire vérifié **avant** de télécharger, zip dans %TEMP%, empreinte,
 //!   exe extrait puis copié à côté de l'exe en cours, qui est renommé `.old` (Windows l'autorise) ;
 //!   le nouveau prend sa place et est relancé avec `--apres-maj`. Si un `.old` tourne encore
@@ -115,8 +116,9 @@ pub struct Release {
     pub url: String,
     /// Page de la release (« nouveautés »).
     pub page: String,
+    /// Vide quand l'API n'a pas servi.
     pub notes: String,
-    /// Empreinte SHA-256 de l'asset (champ `digest` de l'API GitHub), en hexadécimal.
+    /// Empreinte SHA-256 du zip (`SHA256SUMS`, ou champ `digest` de l'API), en hexadécimal.
     pub sha256: String,
 }
 
@@ -128,13 +130,104 @@ const MAX_EXE: u64 = 500 * 1024 * 1024;
 fn curl() -> Command {
     let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let mut c = Command::new(root.join("System32").join("curl.exe"));
-    c.args(["--proto", "=https", "--proto-redir", "=https"]);
+    // (http : serveur simulé des tests, sur cette machine)
+    let protocoles = if cfg!(test) { "=http,https" } else { "=https" };
+    c.args(["--proto", protocoles, "--proto-redir", protocoles]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         c.creation_flags(NO_WINDOW);
     }
     c
+}
+
+const WEB: &str = "https://github.com";
+const API: &str = "https://api.github.com";
+
+/// Recherche impossible : la phrase à montrer, et la page à ouvrir pour s'en passer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Echec {
+    pub texte: String,
+    pub page: Option<String>,
+}
+
+impl Echec {
+    pub(crate) fn de(texte: &str) -> Echec {
+        Echec { texte: texte.to_string(), page: None }
+    }
+}
+
+/// Réponse de GitHub, en-têtes des redirections compris.
+struct Reponse {
+    statut: u16,
+    entetes: Vec<(String, String)>,
+    corps: Vec<u8>,
+}
+
+impl Reponse {
+    /// Sortie de `curl -i -L` : un bloc d'en-têtes par réponse, puis le corps de la dernière.
+    fn lire(mut b: &[u8]) -> Reponse {
+        let mut r = Reponse { statut: 0, entetes: Vec::new(), corps: Vec::new() };
+        while b.starts_with(b"HTTP/")
+            && let Some(fin) = b.windows(4).position(|f| f == b"\r\n\r\n")
+        {
+            let bloc = String::from_utf8_lossy(&b[..fin]).into_owned();
+            let mut lignes = bloc.lines();
+            r.statut = lignes.next().and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse().ok()).unwrap_or(0);
+            r.entetes.extend(lignes.filter_map(|l| l.split_once(':')).map(|(n, v)| (n.trim().to_ascii_lowercase(), v.trim().to_string())));
+            b = &b[fin + 4..];
+        }
+        r.corps = b.to_vec();
+        r
+    }
+
+    fn entetes(&self, nom: &str) -> impl DoubleEndedIterator<Item = &str> {
+        self.entetes.iter().filter(move |(n, _)| n == nom).map(|(_, v)| v.as_str())
+    }
+
+    /// Limite de requêtes atteinte : minutes à attendre (une heure au plus, c'est la période de
+    /// GitHub, et si la réponse ne le dit pas).
+    fn limite(&self) -> Option<u64> {
+        let nombre = |n: &str| self.entetes(n).next_back().and_then(|v| v.parse::<u64>().ok());
+        let attente = nombre("retry-after");
+        if self.statut != 429 && !(self.statut == 403 && (attente.is_some() || nombre("x-ratelimit-remaining") == Some(0))) {
+            return None;
+        }
+        let maintenant = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let secondes = attente.or_else(|| nombre("x-ratelimit-reset").map(|t| t.saturating_sub(maintenant))).unwrap_or(3600);
+        Some(secondes.div_ceil(60).clamp(1, 60))
+    }
+
+    /// Pourquoi cette réponse ne convient pas (`None` si elle convient).
+    fn refus(&self, page: &str) -> Option<Echec> {
+        if let Some(n) = self.limite() {
+            return Some(Echec { texte: crate::tr!("GitHub limite les recherches, réessayez dans {n} min", n = n), page: Some(page.to_string()) });
+        }
+        match self.statut {
+            200..=299 => None,
+            404 => Some(Echec::de(crate::tr!("aucune release"))),
+            _ => Some(Echec::de(crate::tr!("GitHub a répondu par une erreur"))),
+        }
+    }
+}
+
+/// Une requête. `Err` : GitHub injoignable ; une réponse d'erreur est une réponse.
+fn demander(url: &str, sans_corps: bool) -> Result<Reponse, Echec> {
+    let mut c = curl();
+    c.args(["-sL", "--max-time", "15", "--max-filesize", "5000000", "-H", "User-Agent: socle-updater", if sans_corps { "-I" } else { "-i" }, "--", url]);
+    let out = c.output().map_err(|e| Echec { texte: crate::tr!("curl introuvable : {e}", e = e), page: None })?;
+    let r = Reponse::lire(&out.stdout);
+    // une page qui n'arrive pas après la redirection ne gêne pas : l'adresse a suffi
+    if out.status.success() || (sans_corps && r.statut != 0) { Ok(r) } else { Err(Echec::de(crate::tr!("pas de connexion"))) }
+}
+
+/// Un tag ou un nom de fichier qui entre dans une adresse : caractères simples seulement.
+fn nom_simple(n: &str) -> bool {
+    !n.is_empty() && n.len() < 120 && !n.starts_with('.') && n.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_+".contains(&b))
+}
+
+fn est_sha256(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn parse_ver(s: &str) -> Option<(u32, u32, u32)> {
@@ -182,28 +275,71 @@ impl Updater {
         }
     }
 
-    /// Interroge GitHub (bloquant, ~0,3–1 s : à appeler sur un thread). `Ok(None)` = à jour.
+    /// Cherche une version plus récente (bloquant, ~0,5–1 s : à appeler sur un thread).
+    /// `Ok(None)` = à jour.
     pub fn check(&self) -> Result<Option<Release>, String> {
-        let ua = format!("User-Agent: {}-updater", self.repo.rsplit('/').next().unwrap_or("socle"));
-        let out = curl()
-            .args(["-sL", "--max-time", "15", "-H", &ua, "-H", "Accept: application/vnd.github+json", "--"])
-            .arg(format!("https://api.github.com/repos/{}/releases/latest", self.repo))
-            .output()
-            .map_err(|e| crate::tr!("curl introuvable : {e}", e = e))?;
-        if !out.status.success() {
-            return Err(crate::tr!("pas de connexion").into());
-        }
-        let r = self.parse(&out.stdout)?;
+        self.chercher().map_err(|e| e.texte)
+    }
+
+    pub(crate) fn chercher(&self) -> Result<Option<Release>, Echec> {
+        let exe = std::env::current_exe().ok();
         // Version déjà essayée et abandonnée (retour arrière) : on ne la repropose pas.
-        let refused = std::env::current_exe().ok().and_then(|e| std::fs::read_to_string(side(&e, "refusee")).ok());
-        Ok(r.filter(|r| refused.as_deref().map(str::trim) != Some(r.tag.as_str())))
+        let refusee = exe.and_then(|e| std::fs::read_to_string(side(&e, "refusee")).ok());
+        self.chercher_sur(WEB, API, refusee.as_deref().map(str::trim))
+    }
+
+    /// Sans l'API, limitée à 60 requêtes par heure et par adresse IP : la version se lit dans la
+    /// redirection de `releases/latest`, l'empreinte dans le `SHA256SUMS` de cette version. L'API
+    /// ne sert que si ce fichier manque, ou ne dit rien du zip.
+    fn chercher_sur(&self, web: &str, api: &str, refusee: Option<&str>) -> Result<Option<Release>, Echec> {
+        let derniere = format!("{web}/{}/releases/latest", self.repo);
+        let r = demander(&derniere, true)?;
+        // dernière redirection : un dépôt renommé en ajoute une avant
+        let trouvee = r.entetes("location").rev().find_map(|l| l.split_once("/releases/tag/").filter(|(d, t)| d.starts_with(&format!("{web}/")) && nom_simple(t)));
+        let Some((depot, tag)) = trouvee else {
+            return Err(r.refus(&derniere).unwrap_or_else(|| Echec::de(crate::tr!("aucune release"))));
+        };
+        if !is_newer(tag, self.current) || refusee == Some(tag) {
+            return Ok(None);
+        }
+        let page = format!("{depot}/releases/tag/{tag}");
+        let fichiers = format!("{depot}/releases/download/{tag}");
+        let sommes = demander(&format!("{fichiers}/SHA256SUMS"), false)?;
+        if sommes.statut == 200
+            && let Some((nom, sha256)) = self.empreinte(&String::from_utf8_lossy(&sommes.corps))
+        {
+            return Ok(Some(Release { version: tag.trim_start_matches(['v', 'V']).to_string(), tag: tag.to_string(), url: format!("{fichiers}/{nom}"), page, notes: String::new(), sha256 }));
+        }
+        if sommes.limite().is_some() {
+            return Err(sommes.refus(&page).unwrap_or_default());
+        }
+        let r = demander(&format!("{api}/repos/{}/releases/tags/{tag}", self.repo), false)?;
+        match r.refus(&page) {
+            Some(e) => Err(e),
+            None => self.parse(&r.corps).map_err(|texte| Echec { texte, page: None }),
+        }
+    }
+
+    /// Zip de l'appli et son empreinte dans un `SHA256SUMS` (`<empreinte>  <fichier>`, ou
+    /// `*<fichier>`).
+    fn empreinte(&self, sommes: &str) -> Option<(String, String)> {
+        let lignes = || {
+            sommes.trim_start_matches('\u{feff}').lines().filter_map(|l| {
+                let (h, nom) = l.trim().split_once(char::is_whitespace)?;
+                let nom = nom.trim().trim_start_matches('*');
+                (est_sha256(h) && nom_simple(nom)).then(|| (nom.to_string(), h.to_ascii_lowercase()))
+            })
+        };
+        let fini_par = |s: &str| lignes().find(|(n, _)| n.to_lowercase().ends_with(&s.to_lowercase()));
+        fini_par(self.asset_suffix).or_else(|| fini_par(".zip"))
     }
 
     /// Lit la réponse JSON de l'API (séparé pour les tests).
     pub fn parse(&self, json: &[u8]) -> Result<Option<Release>, String> {
         let v: serde_json::Value = serde_json::from_slice(json).map_err(|_| "réponse GitHub illisible".to_string())?;
         let Some(tag) = v.get("tag_name").and_then(|t| t.as_str()) else {
-            return Err(v.get("message").and_then(|m| m.as_str()).unwrap_or(crate::tr!("aucune release")).to_string());
+            // jamais le message de GitHub : en anglais, et il peut contenir l'adresse IP
+            return Err(crate::tr!("aucune release").to_string());
         };
         if !is_newer(tag, self.current) {
             return Ok(None);
@@ -225,7 +361,7 @@ impl Updater {
             .get("digest")
             .and_then(|d| d.as_str())
             .and_then(|d| d.strip_prefix("sha256:"))
-            .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .filter(|h| est_sha256(h))
             .ok_or("release sans empreinte SHA-256 : mise à jour refusée")?
             .to_ascii_lowercase();
         Ok(Some(Release {
@@ -258,8 +394,9 @@ fn installer(exe: &Path, exe_name: Option<&str>, r: &Release, recuperer: Recuper
     verifier_dossier(exe)?;
     // Copper remplace peut-être cet exe en ce moment ; tenu jusqu'à la fin
     let _verrou = crate::copper::verrou(exe).ok_or_else(|| Erreur::Remplacement(crate::tr!("Copper la met déjà à jour").into()))?;
-    // Dossier nommé par le PID seulement : la version vient du réseau, elle n'entre pas dans un chemin.
-    let tmp = std::env::temp_dir().join(format!("socle-maj-{}", std::process::id()));
+    // Dossier nommé par le PID et un compteur seulement : la version vient du réseau, elle n'entre pas dans un chemin.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let tmp = std::env::temp_dir().join(format!("socle-maj-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| Erreur::Telechargement(e.to_string()))?;
     let res = (|| {
@@ -1242,5 +1379,162 @@ mod tests {
         assert_eq!(t.len(), v.len());
         // seule la relance ratée laisse la nouvelle version en place, et elle le dit
         assert!(v.iter().all(|e| e.to_string().contains("est installée") == matches!(e, Erreur::Relance(_))));
+    }
+
+    // --- v0.7.4 : sans l'API ------------------------------------------------------------------
+
+    /// GitHub simulé sur cette machine : `routes` donne la réponse d'une adresse ; rend l'adresse
+    /// du serveur et les demandes reçues.
+    fn serveur(routes: impl Fn(&str, &str) -> (String, Vec<u8>) + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, Write};
+        let s = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", s.local_addr().unwrap());
+        let vues: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (b, v) = (base.clone(), vues.clone());
+        std::thread::spawn(move || {
+            for mut c in s.incoming().flatten() {
+                let mut lignes = std::io::BufReader::new(c.try_clone().unwrap()).lines().map_while(Result::ok);
+                let premiere = lignes.next().unwrap_or_default();
+                lignes.find(|l| l.is_empty());
+                let mut mots = premiere.split(' ');
+                let (methode, chemin) = (mots.next().unwrap_or(""), mots.next().unwrap_or(""));
+                v.lock().unwrap().push(chemin.to_string());
+                let (tete, corps) = routes(&b, chemin);
+                let _ = write!(c, "HTTP/1.1 {tete}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", corps.len());
+                if methode != "HEAD" {
+                    let _ = c.write_all(&corps);
+                }
+            }
+        });
+        (base, vues)
+    }
+
+    const U074: Updater = Updater { repo: "Desarrh/app", current: "1.0.0", asset_suffix: "windows-x64.zip", exe_name: Some("app.exe") };
+    const ZIP: &str = "/Desarrh/app/releases/download/v2.0.0/app-v2.0.0-windows-x64.zip";
+    const SOMMES: &str = "/Desarrh/app/releases/download/v2.0.0/SHA256SUMS";
+    const SECOURS: &str = "/api/repos/Desarrh/app/releases/tags/v2.0.0";
+    const BRUT: &str = r#"{"message":"API rate limit exceeded for 203.0.113.7."}"#;
+
+    /// Redirection de `releases/latest` et page de la version, comme GitHub ; le reste est à `autre`.
+    fn github(autre: impl Fn(&str) -> (String, Vec<u8>) + Send + 'static) -> (String, Arc<Mutex<Vec<String>>>) {
+        serveur(move |b, chemin| match chemin {
+            "/Desarrh/app/releases/latest" => (format!("302 Found\r\nLocation: {b}/Desarrh/app/releases/tag/v2.0.0"), vec![]),
+            "/Desarrh/app/releases/tag/v2.0.0" => ("200 OK".into(), b"<html>".to_vec()),
+            c => autre(c),
+        })
+    }
+
+    fn absent() -> (String, Vec<u8>) {
+        ("404 Not Found".into(), b"Not Found".to_vec())
+    }
+
+    fn cherche(u: &Updater, base: &str) -> Result<Option<Release>, Echec> {
+        u.chercher_sur(base, &format!("{base}/api"), None)
+    }
+
+    #[test]
+    fn sans_api_de_la_recherche_a_l_installation() {
+        let d = dossier("sans-api");
+        let exe = d.join("app.exe");
+        std::fs::write(&exe, "v1").unwrap();
+        let (r0, zip) = release(&d, b"MZ v2");
+        let zip = std::fs::read(zip).unwrap();
+        let sommes = format!("{}  app.exe\r\n{} *app-v2.0.0-windows-x64.zip\r\n", "b".repeat(64), r0.sha256.to_uppercase());
+        let (base, vues) = github(move |c| match c {
+            SOMMES => ("200 OK".into(), sommes.clone().into_bytes()),
+            ZIP => ("200 OK".into(), zip.clone()),
+            _ => absent(),
+        });
+        let r = cherche(&U074, &base).unwrap().unwrap();
+        assert_eq!((r.version.as_str(), r.tag.as_str(), r.notes.as_str()), ("2.0.0", "v2.0.0", ""));
+        assert_eq!((r.url.clone(), r.page.clone(), &r.sha256), (format!("{base}{ZIP}"), format!("{base}/Desarrh/app/releases/tag/v2.0.0"), &r0.sha256));
+        installer(&exe, U074.exe_name, &r, &telecharger, &rien).unwrap();
+        assert_eq!(lu(&exe), "MZ v2");
+        assert!(!vues.lock().unwrap().iter().any(|v| v.starts_with("/api")), "l'API n'a pas servi");
+        // à jour, ou version refusée : une seule question, rien d'autre
+        vues.lock().unwrap().clear();
+        assert_eq!(cherche(&Updater { current: "2.0.0", ..U074 }, &base), Ok(None));
+        assert_eq!(U074.chercher_sur(&base, &format!("{base}/api"), Some("v2.0.0")), Ok(None));
+        assert!(vues.lock().unwrap().iter().all(|v| !v.contains("SHA256SUMS") && !v.starts_with("/api")));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn mauvaise_empreinte_rien_n_est_installe() {
+        let d = dossier("mauvaise");
+        let exe = d.join("app.exe");
+        std::fs::write(&exe, "v1").unwrap();
+        let (_, zip) = release(&d, b"MZ v2");
+        let zip = std::fs::read(zip).unwrap();
+        let (base, _) = github(move |c| match c {
+            SOMMES => ("200 OK".into(), format!("{}  app-v2.0.0-windows-x64.zip\n", "0".repeat(64)).into_bytes()),
+            ZIP => ("200 OK".into(), zip.clone()),
+            _ => absent(),
+        });
+        let r = cherche(&U074, &base).unwrap().unwrap();
+        assert_eq!(installer(&exe, U074.exe_name, &r, &telecharger, &rien), Err(Erreur::Empreinte));
+        assert_eq!(lu(&exe), "v1");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn sans_sommes_l_api_sert_de_secours_et_l_empreinte_reste_obligatoire() {
+        let api = |digest: &str| format!(r#"{{"tag_name":"v2.0.0","html_url":"https://github.com/Desarrh/app/releases/tag/v2.0.0","body":"notes","assets":[{{"name":"app-v2.0.0-windows-x64.zip","browser_download_url":"https://github.com{ZIP}"{digest}}}]}}"#);
+        let (avec, sans) = (api(&format!(r#","digest":"sha256:{}""#, "c".repeat(64))), api(""));
+        let a = avec.clone();
+        let (base, _) = github(move |c| if c == SECOURS { ("200 OK".into(), a.clone().into_bytes()) } else { absent() });
+        let r = cherche(&U074, &base).unwrap().unwrap();
+        assert_eq!((r.sha256.as_str(), r.notes.as_str()), ("c".repeat(64).as_str(), "notes"));
+        // SHA256SUMS présent, mais muet sur le zip : pareil
+        let (base, _) = github(move |c| match c {
+            SOMMES => ("200 OK".into(), format!("{}  app.exe\npas-une-empreinte  app-v2.0.0-windows-x64.zip\n", "b".repeat(64)).into_bytes()),
+            SECOURS => ("200 OK".into(), avec.clone().into_bytes()),
+            _ => absent(),
+        });
+        assert_eq!(cherche(&U074, &base).unwrap().unwrap().sha256, "c".repeat(64));
+        // aucune empreinte nulle part : refusée
+        let (base, _) = github(move |c| if c == SECOURS { ("200 OK".into(), sans.clone().into_bytes()) } else { absent() });
+        assert!(cherche(&U074, &base).unwrap_err().texte.contains("SHA-256"));
+    }
+
+    #[test]
+    fn limite_atteinte_dite_sans_le_texte_de_github() {
+        let dans = |s: u64| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + s;
+        // l'API de secours, limitée comme chez l'utilisateur
+        let (base, _) = github(move |c| if c == SECOURS { (format!("403 rate limit exceeded\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {}", dans(20 * 60 - 5)), BRUT.into()) } else { absent() });
+        let e = cherche(&U074, &base).unwrap_err();
+        assert_eq!(e, Echec { texte: "GitHub limite les recherches, réessayez dans 20 min".into(), page: Some(format!("{base}/Desarrh/app/releases/tag/v2.0.0")) });
+        // le site lui-même
+        let (base, _) = serveur(|_, _| ("429 Too Many Requests\r\nRetry-After: 61".into(), BRUT.into()));
+        let e = cherche(&U074, &base).unwrap_err();
+        assert_eq!(e, Echec { texte: "GitHub limite les recherches, réessayez dans 2 min".into(), page: Some(format!("{base}/Desarrh/app/releases/latest")) });
+        // les autres erreurs ne montrent pas non plus la réponse
+        for tete in ["403 Forbidden", "500 Oops", "404 Not Found", "200 OK"] {
+            let (base, _) = serveur(move |_, _| (tete.into(), BRUT.into()));
+            let e = cherche(&U074, &base).unwrap_err();
+            assert!(!e.texte.contains("203.0.113.7") && !e.texte.contains("rate") && e.page.is_none(), "{tete} : {e:?}");
+        }
+        assert!(!U074.parse(BRUT.as_bytes()).unwrap_err().contains("203.0.113.7"));
+        assert_eq!(cherche(&U074, "http://127.0.0.1:1").unwrap_err().texte, "pas de connexion");
+    }
+
+    #[test]
+    fn redirections_suivies_et_adresses_etrangeres_refusees() {
+        // dépôt renommé : GitHub redirige d'abord vers le nouveau nom
+        let (base, _) = serveur(|b, c| match c {
+            "/Desarrh/app/releases/latest" => (format!("301 Moved\r\nLocation: {b}/Desarrh/neuf/releases/latest"), vec![]),
+            "/Desarrh/neuf/releases/latest" => (format!("302 Found\r\nLocation: {b}/Desarrh/neuf/releases/tag/v2.0.0"), vec![]),
+            "/Desarrh/neuf/releases/tag/v2.0.0" => ("200 OK".into(), vec![]),
+            "/Desarrh/neuf/releases/download/v2.0.0/SHA256SUMS" => ("200 OK".into(), format!("\u{feff}{}  neuf-windows-x64.zip\n", "a".repeat(64)).into_bytes()),
+            _ => absent(),
+        });
+        assert_eq!(cherche(&U074, &base).unwrap().unwrap().url, format!("{base}/Desarrh/neuf/releases/download/v2.0.0/neuf-windows-x64.zip"));
+        // hors de GitHub, ou un tag qui changerait l'adresse
+        for vers in ["http://127.0.0.1:1/Desarrh/app/releases/tag/v2.0.0", "BASE/Desarrh/app/releases/tag/v2.0.0/../../x", "BASE/Desarrh/app/releases/tag/v2?a=b", "BASE/Desarrh/app/releases"] {
+            let (base, _) = serveur(move |b, c| if c.ends_with("latest") { (format!("302 Found\r\nLocation: {}", vers.replace("BASE", b)), vec![]) } else { ("200 OK".into(), vec![]) });
+            assert!(cherche(&U074, &base).is_err(), "{vers}");
+        }
+        // un nom de fichier qui sortirait de la version est ignoré
+        assert_eq!(U074.empreinte(&format!("{}  ../x-windows-x64.zip\n", "a".repeat(64))), None);
     }
 }

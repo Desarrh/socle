@@ -68,6 +68,8 @@ plantage = crash
 # --- Mise à jour (erreurs) ---
 curl introuvable : {e} = curl.exe not found: {e}
 pas de connexion = no internet connection
+GitHub limite les recherches, réessayez dans {n} min = GitHub is limiting update checks, try again in {n} min
+Voir la dernière version sur GitHub = See the latest version on GitHub
 aucune release = no release found
 adresse de téléchargement refusée : {url} = download URL rejected: {url}
 téléchargement échoué = download failed

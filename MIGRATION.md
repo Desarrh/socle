@@ -518,3 +518,10 @@ Couleurs de base : `theme::palette` (crème, bleu nuit), ou les gris de `Habilla
 - **Essais sans trace chez l'utilisateur** : sous `cargo test`, avec `SOCLE_TEST=1` ou `--test-hors-ecran`, le thème partagé, les sauvegardes, les caches de fonds et le journal de plantage vont dans `%TEMP%\socle-essai-<pid>` (`paths::en_essai`). `set_dossier_socle` et `set_dossier_cache` restent utiles pour partager un dossier entre plusieurs essais ; le cache, lui, est toujours temporaire.
 - Accent d'un thème reçu appliqué dès la première image, avant que le fond soit prêt, et dans ce qui n'a pas de fond (widget).
 - `Habillage::debut` s'appelle **dans** `run_ui` : avant la première image d'egui, changer de police paniquerait.
+
+## 31. v0.7.4
+
+- **Recherche de mise à jour sans l'API GitHub** (60 requêtes par heure et par adresse IP, toutes applis confondues) : la version vient de la redirection de `releases/latest`, l'empreinte du fichier `SHA256SUMS` de cette version. L'API ne sert que si ce fichier manque ou ne cite pas le zip. Sans empreinte, rien n'est installé.
+- Limite atteinte : « GitHub limite les recherches, réessayez dans N min », avec un lien vers la page de la version. La réponse de GitHub n'est jamais montrée.
+- `Release::notes` est vide quand l'API n'a pas servi.
+- Rien à changer dans le code des applis. **À chaque publication**, joindre `SHA256SUMS` : une ligne `<empreinte en minuscules>  <fichier>` par fichier de la version, zip compris, sans BOM. Garder les noms de fichiers actuels : les versions installées (socle < 0.7.4) passent par l'API et `digest`.

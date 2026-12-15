@@ -12,7 +12,7 @@ use crate::icons::Icon;
 use crate::theme::Palette as Colors;
 use crate::tr;
 use crate::ui::bouton::Bouton;
-use crate::update::{Etape, Etat, Installation, Release, Updater, due};
+use crate::update::{Echec, Etape, Etat, Installation, Release, Updater, due};
 use egui::{Align2, Button, Color32, Context, CornerRadius, FontId, Frame, Label, Margin, ProgressBar, RichText, Sense, Ui, vec2};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -46,7 +46,7 @@ impl Default for Reglages {
 type Reveil = Arc<dyn Fn() + Send + Sync>;
 
 /// Réponse d'une recherche, posée par son thread.
-type Reponse = Arc<Mutex<Option<Result<Option<Release>, String>>>>;
+type Reponse = Arc<Mutex<Option<Result<Option<Release>, Echec>>>>;
 
 /// Après un échec (hors ligne), la recherche automatique attend avant de réessayer.
 const PATIENCE: Duration = Duration::from_secs(3600);
@@ -59,7 +59,7 @@ pub struct MiseAJour {
     installation: Installation,
     dispo: Option<Release>,
     reponse: Option<Reponse>,
-    erreur: Option<String>,
+    erreur: Option<Echec>,
     prochaine: Option<Instant>,
     /// Copper-setup, si cette appli vient de lui (cherché une fois, hors de l'interface).
     copper: Option<Arc<Mutex<Option<PathBuf>>>>,
@@ -122,7 +122,7 @@ impl MiseAJour {
         std::mem::take(&mut self.modifie)
     }
 
-    fn recevoir(&mut self, r: Result<Option<Release>, String>) {
+    fn recevoir(&mut self, r: Result<Option<Release>, Echec>) {
         self.reponse = None;
         match r {
             Ok(d) => {
@@ -150,7 +150,7 @@ impl MiseAJour {
         }
         let (u, prevenir) = (self.u.clone(), self.prevenir(ctx));
         std::thread::spawn(move || {
-            let x = crate::catch(|| u.check()).unwrap_or_else(|_| Err(tr!("erreur interne").into()));
+            let x = crate::catch(|| u.chercher()).unwrap_or_else(|_| Err(Echec::de(tr!("erreur interne"))));
             *r.lock().unwrap_or_else(|e| e.into_inner()) = Some(x);
             prevenir();
         });
@@ -207,7 +207,7 @@ impl MiseAJour {
             return tr!("Nouvelle version : {v}", v = r.tag);
         }
         if let Some(e) = &self.erreur {
-            return tr!("Recherche impossible : {e}", e = e);
+            return tr!("Recherche impossible : {e}", e = e.texte);
         }
         match self.reglages.derniere {
             0 => tr!("Jamais vérifié").to_string(),
@@ -238,6 +238,9 @@ impl MiseAJour {
         ui.add(Label::new(RichText::new(format!("{} {}", self.u.nom(), self.u.current)).color(p.text)).wrap());
         let couleur = if self.dispo.is_some() { p.accent } else { p.muted };
         ui.add(Label::new(RichText::new(self.situation()).color(couleur)).wrap());
+        if let (None, None, Some(page)) = (&self.reponse, &self.dispo, self.erreur.as_ref().and_then(|e| e.page.as_ref())) {
+            ui.hyperlink_to(RichText::new(tr!("Voir la dernière version sur GitHub")).color(p.accent), page);
+        }
         ui.add_space(6.0);
         ui.horizontal_wrapped(|ui| {
             if self.dispo.is_some() {
@@ -253,7 +256,7 @@ impl MiseAJour {
                 && secondaire(ui, p, tr!("Tout mettre à jour"), true).on_hover_text(tr!("Ouvre Copper, qui met à jour toutes les applis installées")).clicked()
                 && let Err(e) = copper::tout_mettre_a_jour(&setup, crate::i18n::current())
             {
-                self.erreur = Some(e.to_string());
+                self.erreur = Some(Echec::de(&e.to_string()));
             }
         });
         ui.add_space(4.0);
@@ -408,7 +411,11 @@ mod tests {
         m.recevoir(Ok(None));
         assert!(m.debut(&egui::Context::default()) && m.reglages.derniere > 0, "à enregistrer");
         assert!(a(&textes(&mut m, |m, ui, p| m.bloc(ui, p)), "À jour, vérifié il y a"));
-        m.recevoir(Err("pas de connexion".into()));
+        m.recevoir(Err(Echec { texte: "GitHub limite les recherches, réessayez dans 20 min".into(), page: Some("https://github.com/Desarrh/app/releases/latest".into()) }));
+        let t = textes(&mut m, |m, ui, p| m.bloc(ui, p));
+        assert!(a(&t, "réessayez dans 20 min") && a(&t, "Voir la dernière version sur GitHub"), "{t:?}");
+        m.recevoir(Err(Echec::de("pas de connexion")));
+        assert!(!a(&textes(&mut m, |m, ui, p| m.bloc(ui, p)), "Voir la dernière version"), "lien seulement quand il aide");
         assert!(a(&textes(&mut m, |m, ui, p| m.bloc(ui, p)), "pas de connexion"));
         assert!(m.prochaine.is_some_and(|t| t > Instant::now()), "hors ligne : pas de nouvel essai à chaque image");
         m.recevoir(Ok(Some(release())));

@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "socle"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "bytemuck",
  "egui",
