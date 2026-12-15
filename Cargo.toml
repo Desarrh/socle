@@ -1,6 +1,6 @@
 [package]
 name = "socle"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 description = "Socle commun des applis egui de Desarrh : thème, icônes, composants, recherche floue, palette Ctrl+K, images, utilitaires"
 license = "GPL-3.0-or-later"
@@ -28,7 +28,7 @@ settings = ["dep:serde", "dep:serde_json"]           # %APPDATA%\<App>\settings.
 crash = []                                           # crash.log + signalement au lancement suivant
 testmode = ["dep:egui", "dep:windows-sys", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_Storage_Xps"]  # règle n° 0 : fenêtre invisible (opacité 0), sans focus, capture PrintWindow
 instance = ["dep:windows-sys"]                       # instance unique (mutex + tube nommé)
-update = ["dep:serde_json", "dep:zip", "dep:sha2"]               # mise à jour GitHub Releases (curl.exe)
+update = ["dep:serde_json", "dep:zip", "dep:sha2", "dep:windows-sys"]               # mise à jour GitHub Releases (curl.exe)
 # tout, pour la démo et les tests
 full = ["ui", "habillage", "images", "img-exr", "img-svg", "img-jxl", "img-wic", "settings", "crash", "instance", "update", "testmode"]
 
@@ -63,6 +63,10 @@ required-features = ["ui", "images"]
 [[example]]
 name = "testmode_check"
 required-features = ["testmode", "theme"]
+
+[[example]]
+name = "controle_061"
+required-features = ["ui", "update"]
 
 [[example]]
 name = "controle_060"

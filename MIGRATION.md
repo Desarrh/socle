@@ -440,3 +440,17 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
   3. Redessiner quand la fenêtre bouge : `WindowEvent::Moved(_) => if app.hab.suit_le_bureau() { window.request_redraw() }`.
   4. Le fond est net et sans voile : tout texte posé directement dessus, hors d'un panneau (`hab.panneau`) ou d'une zone `hab.marquer`, doit passer dans une zone de verre.
   5. Remplacer les `egui::color_picker` de l'appli par `selecteur::couleur`.
+
+## 25. v0.6.1 : mise à jour visible et plus robuste
+
+- **`.old` encore en cours d'exécution** (deuxième processus, serveur resté ouvert) : l'ancienne version prend le premier nom libre (`.old1`, `.old2`…), noté dans le témoin d'essai pour que le retour arrière remette la bonne. `cleanup_old` efface tous ces fichiers, et les `.old-<date>` de Files 0.15, quand ils ne tournent plus.
+- **Droit d'écrire vérifié avant de télécharger.** Erreurs distinctes (`update::Erreur`) : connexion, téléchargement, empreinte, fichier inutilisable, dossier protégé, remplacement, blocage par Windows ou l'antivirus, relance. Chaque phrase dit si la version actuelle est toujours en place.
+- **Relance vérifiée** : l'ancienne version attend que la nouvelle signale qu'elle tourne (`rollback_on_panic`, au début de `main`) avant de se fermer. Sinon l'ancienne est remise et l'erreur est affichée.
+- `Updater::install` et `update::relaunch` gardent leur signature : une appli qui ne change rien profite du premier point et des messages, pas du bandeau ni de la relance vérifiée.
+- **À faire dans une appli** :
+  1. Un champ `installation: socle::update::Installation` (`Default`).
+  2. Clic sur « Mettre à jour » : `self.installation.lancer(&UPDATER, &release, { let c = ctx.clone(); move || c.request_repaint() })`. Retirer le thread, le toast et les messages « installé » de l'appli.
+  3. À chaque image, à un endroit visible quel que soit l'onglet (en bas de la fenêtre par exemple) : `if socle::ui::maj::bandeau(ui, &pal, &self.installation) { /* enregistrer les réglages puis quitter */ }`. Cacher le bouton « Mettre à jour » tant que `installation.etat() != Etat::Repos`.
+  4. Vérifier que `socle::update::rollback_on_panic()` est appelé tôt dans `main`, avant toute attente et avant `instance::start`.
+  5. « Télécharger à la main » passe par `egui::OpenUrl` : la feature `links` d'`egui-winit` est nécessaire.
+- Captures et tests d'une appli : `installation.montrer(&updater, &release, etat)`. En mode test, `lancer` ne télécharge rien.

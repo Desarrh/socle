@@ -165,6 +165,7 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | `src/crash.rs` | `install`, `pending`, `pending_toast` (message traduit), `log_path` |
 | `src/instance.rs` | `start` → `Start::{Primary, Forwarded, Alone}`, `Instance::listen` |
 | `src/update.rs` | `Updater` (`check`, `parse`, `install`), `Release`, `due`, `is_after_update`, `cleanup_old`, `relaunch`, essai et retour arrière : `startup` → `Startup::{Normal, Trial, RolledBack}`, `confirm_started`, `rollback_on_panic` |
+| `src/ui/maj.rs` | (`ui` + `update`) `bandeau` : progression, erreur avec sa raison, « Réessayer », « Télécharger à la main » |
 | `src/testmode.rs` | `enabled`, `hide`, `capture`, `foreground`, `prepare_input`, `force_focus`, `low_priority` |
 
 ### Outillage

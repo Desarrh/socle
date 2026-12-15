@@ -6,6 +6,8 @@
 //! validation) ; c'est l'app qui applique l'action ensuite.
 
 pub mod bouton;
+#[cfg(all(feature = "update", windows))]
+pub mod maj;
 mod palette;
 pub mod raccourcis;
 pub use bouton::Bouton;
