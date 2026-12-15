@@ -140,7 +140,15 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
         // données sur le disque avant le renommage : tient aussi face à une coupure de courant
         f.sync_all().map_err(ecrire)?;
     }
-    std::fs::rename(&tmp, path).map_err(|e| {
+    // refus passager : autre remplacement au même instant, ou antivirus qui lit le fichier
+    let fin = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    let res = loop {
+        match std::fs::rename(&tmp, path) {
+            Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) && std::time::Instant::now() < fin => std::thread::sleep(std::time::Duration::from_millis(10)),
+            r => break r,
+        }
+    };
+    res.map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         crate::tr!("remplacement de {f} : {e}", f = path.display(), e = e)
     })

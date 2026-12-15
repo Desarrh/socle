@@ -183,6 +183,7 @@ mod tests {
     #[test]
     fn aller_retour_et_fichier_abime() {
         let dir = std::env::temp_dir().join(format!("socle-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // restes d'un passage interrompu (numéro réutilisé)
         let p = dir.join("settings.json");
         save_to(&p, &S { dark: true, n: 3 }).unwrap();
         assert_eq!(load_from::<S>(&p), S { dark: true, n: 3 });

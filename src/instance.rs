@@ -23,7 +23,7 @@
 use std::io::Write;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    CloseHandle, ERROR_ALREADY_EXISTS, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_INBOUND, ReadFile};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -282,7 +282,8 @@ impl Instance {
                         true
                     } else {
                         match GetLastError() {
-                            ERROR_PIPE_CONNECTED => true,
+                            // déjà connecté, ou même déjà reparti : son message attend dans le tube
+                            ERROR_PIPE_CONNECTED | ERROR_NO_DATA => true,
                             ERROR_IO_PENDING => finish(h, &mut ov, INFINITE).is_some(),
                             _ => false,
                         }
