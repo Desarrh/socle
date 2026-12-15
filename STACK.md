@@ -143,6 +143,8 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | `src/theme/fond.rs` | (`habillage`) `Source`, `Fond`, `Cadrage`, `Calques`, `preparer`, `flouter`, `copier`, `resoudre`, `fond_windows`, `spotlight`, cache disque QOI |
 | `src/theme/identite.rs` | (`habillage`) `Identite`, `Personnalite`, les 9 identités (`EXPLORATEUR`, `LANCEUR`, `MEMOIRE`, `BILAN`, `TACHES`, `LECTEUR`, `TUBE`, `VIGIE`, `CENTRE`) |
 | `src/theme/bureau.rs` | (`habillage`) fond d'écran Windows calé sur le bureau : `lire`, `placer`, images par écran projetées en mémoire, verre lisible, `copier`, `Veille` (registre) |
+| `src/theme/fin.rs` | (`habillage`) flou continu et teinte en 16 bits pour le verre |
+| `src/theme/suivi.rs` | (`habillage`) déplacement de la fenêtre : image de la place à venir posée juste après un rafraîchissement |
 | `src/theme/selecteur.rs` | (`habillage`) sélecteur de couleur : `couleur`, `selecteur`, `Tsv` |
 | `src/theme/pipette.rs` | (`habillage`) pipette : copie des écrans, loupe, `lancer` |
 | `src/theme/habillage.rs` | (`habillage`) `Habillage` (`debut`, `palette`, `cadre`, `panneau`, `marquer`, `composer`, `reglages`, `commandes`, `executer`, `gerer_depot`), `Apparence`, `ModeAccent`, `Retour`, `verre` |
@@ -165,7 +167,8 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | `src/crash.rs` | `install`, `pending`, `pending_toast` (message traduit), `log_path` |
 | `src/instance.rs` | `start` → `Start::{Primary, Forwarded, Alone}`, `Instance::listen` |
 | `src/update.rs` | `Updater` (`check`, `parse`, `install`), `Release`, `due`, `is_after_update`, `cleanup_old`, `relaunch`, essai et retour arrière : `startup` → `Startup::{Normal, Trial, RolledBack}`, `confirm_started`, `rollback_on_panic` |
-| `src/ui/maj.rs` | (`ui` + `update`) `bandeau` : progression, erreur avec sa raison, « Réessayer », « Télécharger à la main » |
+| `src/ui/maj.rs` | (`ui` + `update`) `MiseAJour` : recherche quotidienne, `bloc`, `pastille`, `bandeau` |
+| `src/copper.rs` | (`update`) contrat « Tout mettre à jour » de Copper, côté appli |
 | `src/testmode.rs` | `enabled`, `hide`, `capture`, `foreground`, `prepare_input`, `force_focus`, `low_priority` |
 
 ### Outillage

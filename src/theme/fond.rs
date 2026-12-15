@@ -126,6 +126,9 @@ fn env(k: &str) -> Option<PathBuf> {
 /// Fond d'écran Windows actuel : `SystemParametersInfo`, sinon la copie que Windows garde
 /// (`TranscodedWallpaper`, qui suit aussi les diaporamas de Windows).
 pub fn fond_windows() -> Option<PathBuf> {
+    if let Some(b) = super::bureau::impose() {
+        return b.ecrans.into_iter().find_map(|e| e.image);
+    }
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETDESKWALLPAPER, SystemParametersInfoW};
@@ -244,67 +247,14 @@ fn pack(r: u32, g: u32, b: u32) -> u32 {
     (r.min(255) << 16) | (g.min(255) << 8) | b.min(255)
 }
 
-/// Flou par boîte, une passe horizontale puis verticale (sommes glissantes, bords répétés).
-fn boite(px: &mut [u32], w: usize, h: usize, r: usize) {
-    if r == 0 || w == 0 || h == 0 {
-        return;
-    }
-    let n = (2 * r + 1) as u32;
-    let mut tmp = vec![0u32; w.max(h)];
-    // lignes
-    for y in 0..h {
-        let row = &mut px[y * w..(y + 1) * w];
-        let at = |i: isize| row[i.clamp(0, w as isize - 1) as usize];
-        let (mut sr, mut sg, mut sb) = (0u32, 0u32, 0u32);
-        for i in -(r as isize)..=(r as isize) {
-            let (a, b, c) = rgb(at(i));
-            sr += a;
-            sg += b;
-            sb += c;
-        }
-        for x in 0..w {
-            tmp[x] = pack(sr / n, sg / n, sb / n);
-            let (a, b, c) = rgb(at(x as isize + r as isize + 1));
-            let (d, e, f) = rgb(at(x as isize - r as isize));
-            sr = sr + a - d;
-            sg = sg + b - e;
-            sb = sb + c - f;
-        }
-        row.copy_from_slice(&tmp[..w]);
-    }
-    // colonnes
-    for x in 0..w {
-        let at = |px: &[u32], i: isize| px[i.clamp(0, h as isize - 1) as usize * w + x];
-        let (mut sr, mut sg, mut sb) = (0u32, 0u32, 0u32);
-        for i in -(r as isize)..=(r as isize) {
-            let (a, b, c) = rgb(at(px, i));
-            sr += a;
-            sg += b;
-            sb += c;
-        }
-        for (y, t) in tmp.iter_mut().enumerate().take(h) {
-            *t = pack(sr / n, sg / n, sb / n);
-            let (a, b, c) = rgb(at(px, y as isize + r as isize + 1));
-            let (d, e, f) = rgb(at(px, y as isize - r as isize));
-            sr = sr + a - d;
-            sg = sg + b - e;
-            sb = sb + c - f;
-        }
-        for y in 0..h {
-            px[y * w + x] = tmp[y];
-        }
-    }
-}
-
-/// Flou proche d'un flou gaussien de rayon ≈ `r` : trois boîtes.
+/// Flou proche d'un flou gaussien de rayon ≈ `r`, continu depuis 0 : trois boîtes.
 pub fn flouter(px: &mut [u32], w: usize, h: usize, r: f32) {
-    if r < 0.5 {
+    if r <= 0.0 || w == 0 || h == 0 {
         return;
     }
-    let b = ((r / 1.7).round() as usize).max(1);
-    for _ in 0..3 {
-        boite(px, w, h, b);
-    }
+    let mut f = super::fin::Fin::depuis(px, w, h);
+    f.flouter(super::fin::variance(r));
+    px.copy_from_slice(&f.vers_u32());
 }
 
 /// Agrandissement bilinéaire (l'image est floue : bilinéaire suffit et reste rapide).
@@ -397,19 +347,23 @@ pub(super) fn lisible(lf: f32, lt: f32, texte_clair: bool, cible: f32) -> bool {
 
 /// Prépare les calques pour une fenêtre de `w × h` pixels. Pur (testé), sans E/S.
 pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Calques {
+    preparer_teinte(img, w, h, fond, t).0
+}
+
+/// [`preparer`], et la teinte du verre réellement appliquée (le curseur la montre).
+pub(super) fn preparer_teinte(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> (Calques, f32) {
     let (w, h) = (w.max(1), h.max(1));
     // travail au quart de la taille : flou 16× moins cher, et l'agrandissement d'une image floue
     // ne se voit pas
     let k = 4u32;
     let (sw, sh) = (w.div_ceil(k), h.div_ceil(k));
     let flou_px = fond.flou.clamp(0.0, 1.0) * 64.0;
-    let net = flou_px < 2.0;
+    let net = flou_px < 6.0; // léger : en pleine résolution, le curseur part de 0 sans saut
     let remplir = fond.cadrage == Cadrage::Remplir;
 
     // petite version floue (sert au verre, et à la base si elle est floue)
     let (petit, _, _) = cadrer(img, sw, sh, fond.ancre, true);
-    let mut petit = vers_u32(&petit);
-    let mut base_petite = petit.clone();
+    let mut base_petite = vers_u32(&petit);
     if !remplir {
         // Ajuster : image entière sur sa propre version très floue
         flouter(&mut base_petite, sw as usize, sh as usize, 12.0);
@@ -443,6 +397,9 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
     } else {
         agrandir(&base_petite, sw as usize, sh as usize, hw as usize, hh as usize)
     };
+    if net {
+        flouter(&mut base, w as usize, h as usize, flou_px);
+    }
     teinter(&mut base, t.fond, fond.voile);
     let accent = couleur::dominante(&base, 61).map(|c| couleur::accent_lisible(c, t.verre));
 
@@ -451,15 +408,15 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
     // (à 0, le verre montre exactement l'image).
     let flou_verre = fond.flou_verre.clamp(0.0, 1.0) * 40.0;
     let (mut petit, gw, gh) = if flou_verre >= 8.0 {
+        // à partir de l'image telle qu'affichée (déjà floutée) : le verre la prolonge
+        let mut petit = base_petite;
         flouter(&mut petit, sw as usize, sh as usize, flou_verre / k as f32);
         teinter(&mut petit, t.fond, fond.voile);
         (petit, sw, sh)
     } else {
         let mut g = base.clone();
         let r = flou_verre * bw as f32 / w as f32;
-        if r >= 0.5 {
-            flouter(&mut g, bw as usize, bh as usize, r);
-        }
+        flouter(&mut g, bw as usize, bh as usize, r);
         (g, bw, bh)
     };
     // texte plus clair que la teinte : le pire endroit est le plus clair (et inversement)
@@ -467,9 +424,11 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
     let cible = cible(clair);
     let lt = couleur::luminance(t.texte);
     let verre_lisible;
+    let teinte;
     if fond.exact {
         // choix de l'utilisateur : tenu tel quel, la lisibilité est seulement mesurée
-        teinter(&mut petit, t.verre, fond.verre.clamp(0.0, 1.0));
+        teinte = fond.verre.clamp(0.0, 1.0);
+        teinter(&mut petit, t.verre, teinte);
         verre_lisible = lisible(centile(&petit, if clair { 0.995 } else { 0.005 }), lt, clair, cible - 0.05);
     } else {
         let pire = centile(&petit, if clair { 0.97 } else { 0.03 });
@@ -485,6 +444,7 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
             a = (a + 0.04).min(1.0);
             petit.copy_from_slice(&brut);
         }
+        teinte = a;
         verre_lisible = true;
     }
     let (verre, vw, vh) = if gw == sw && gh == sh && flou_verre >= 8.0 { (agrandir(&petit, sw as usize, sh as usize, hw as usize, hh as usize), hw, hh) } else { (petit, gw, gh) };
@@ -492,7 +452,7 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
     let pire_base = centile(&base, if clair { 0.97 } else { 0.03 });
     let texte_lisible_sur_base = lisible(pire_base, lt, clair, cible);
     let voile_min = couleur::opacite_min(pire_base, t.verre, t.texte, cible);
-    Calques { w, h, base, bw, bh, verre, vw, vh, accent, texte_lisible_sur_base, verre_lisible, voile_min, chemin: None }
+    (Calques { w, h, base, bw, bh, verre, vw, vh, accent, texte_lisible_sur_base, verre_lisible, voile_min, chemin: None }, teinte)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -501,7 +461,7 @@ pub fn preparer(img: &RgbaImage, w: u32, h: u32, fond: &Fond, t: Teintes) -> Cal
 
 /// Clé de cache : image (chemin, taille, date), taille de fenêtre, réglages, couleurs.
 pub(crate) fn cle(chemin: &Path, w: u32, h: u32, fond: &Fond, t: Teintes) -> u64 {
-    let mut s = format!("v5|{}|{w}x{h}|{:?}|{:?}|{:?}|{:?}|{}|{:?}", chemin.display(), fond.flou, fond.voile, fond.verre, fond.cadrage, fond.exact, fond.flou_verre);
+    let mut s = format!("v6|{}|{w}x{h}|{:?}|{:?}|{:?}|{:?}|{}|{:?}", chemin.display(), fond.flou, fond.voile, fond.verre, fond.cadrage, fond.exact, fond.flou_verre);
     s.push_str(&format!("|{:?}|{:?}|{:?}|{:?}", fond.ancre, t.fond, t.verre, t.texte));
     if let Ok(m) = std::fs::metadata(chemin) {
         s.push_str(&format!("|{}|{:?}", m.len(), m.modified().ok()));
@@ -570,6 +530,7 @@ pub(crate) fn ecrire_cache(app: &str, cle: u64, c: &Calques) {
             .unwrap_or_default();
         v.sort_by_key(|a| std::cmp::Reverse(a.0));
         for (_, p) in v.into_iter().skip(16) {
+            let _ = std::fs::remove_file(p.with_extension("teinte"));
             let _ = std::fs::remove_file(p);
         }
     }
@@ -577,24 +538,28 @@ pub(crate) fn ecrire_cache(app: &str, cle: u64, c: &Calques) {
 
 /// Tout le travail d'un fond, pour le thread : résolution déjà faite, lecture du cache sinon
 /// décodage réduit, préparation, écriture du cache.
-pub(crate) fn construire(app: &str, chemin: &Path, w: u32, h: u32, fond: &Fond, t: Teintes, cancel: &Cancel) -> Result<Calques, String> {
+pub(crate) fn construire(app: &str, chemin: &Path, w: u32, h: u32, fond: &Fond, t: Teintes, cancel: &Cancel) -> Result<(Calques, f32), String> {
     let k = cle(chemin, w, h, fond, t);
-    if let Some(mut c) = lire_cache(app, k, w, h, t) {
+    let note = chemin_cache(app, k, "v").with_extension("teinte");
+    if let Some(mut c) = lire_cache(app, k, w, h, t)
+        && let Some(a) = std::fs::read_to_string(&note).ok().and_then(|s| s.parse().ok())
+    {
         c.chemin = Some(chemin.to_path_buf());
-        return Ok(c);
+        return Ok((c, a));
     }
     // décodage réduit (WIC sait réduire un JPEG au décodage) : jamais plus que la fenêtre
     let img = crate::images::thumbnail(chemin, w.max(h).max(64), cancel)?;
     if cancel.is_cancelled() {
         return Err(String::new());
     }
-    let mut c = preparer(&img, w, h, fond, t);
+    let (mut c, teinte) = preparer_teinte(&img, w, h, fond, t);
     if cancel.is_cancelled() {
         return Err(String::new());
     }
     ecrire_cache(app, k, &c);
+    let _ = crate::paths::write_atomic(&note, teinte.to_string().as_bytes());
     c.chemin = Some(chemin.to_path_buf());
-    Ok(c)
+    Ok((c, teinte))
 }
 
 // ---------------------------------------------------------------------------------------------

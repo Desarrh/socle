@@ -1,11 +1,243 @@
-//! Bandeau d'une mise à jour en cours d'installation, visible du début à la fin : avancement, puis
-//! en cas d'échec la raison, « Réessayer » et « Télécharger à la main », jusqu'à ce que
-//! l'utilisateur ferme.
+//! Mise à jour, la même dans toutes les applis. [`MiseAJour`] se garde dans l'appli et donne :
+//! - [`bloc`](MiseAJour::bloc), en haut des réglages et de la fenêtre Apparence : version
+//!   installée, « Rechercher », « Mettre à jour », dernière vérification, vérification automatique,
+//!   et « Tout mettre à jour » si l'appli vient de Copper ;
+//! - [`pastille`](MiseAJour::pastille), toujours visible sur la fenêtre principale quand une
+//!   version existe : un clic installe ;
+//! - [`bandeau`](MiseAJour::bandeau), en bas de la fenêtre : avancement, puis en cas d'échec la
+//!   raison, « Réessayer » et « Télécharger à la main ».
 
+use crate::copper;
+use crate::icons::Icon;
 use crate::theme::Palette as Colors;
 use crate::tr;
-use crate::update::{Etape, Etat, Installation};
-use egui::{Button, Color32, CornerRadius, Frame, Label, Margin, ProgressBar, RichText, Ui};
+use crate::ui::bouton::Bouton;
+use crate::update::{Etape, Etat, Installation, Release, Updater, due};
+use egui::{Align2, Button, Color32, Context, CornerRadius, FontId, Frame, Label, Margin, ProgressBar, RichText, Sense, Ui, vec2};
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// À garder dans les réglages de l'appli (`#[serde(default)]`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reglages {
+    /// Chercher une nouvelle version une fois par jour.
+    pub auto: bool,
+    /// Dernière vérification réussie (secondes Unix, 0 : jamais).
+    pub derniere: u64,
+}
+
+impl Default for Reglages {
+    fn default() -> Self {
+        Reglages { auto: true, derniere: 0 }
+    }
+}
+
+/// Réponse d'une recherche, posée par son thread.
+type Reponse = Arc<Mutex<Option<Result<Option<Release>, String>>>>;
+
+/// Après un échec (hors ligne), la recherche automatique attend avant de réessayer.
+const PATIENCE: Duration = Duration::from_secs(3600);
+
+/// Mise à jour d'une appli : recherche, installation et affichage.
+pub struct MiseAJour {
+    u: Updater,
+    /// À enregistrer avec les réglages de l'appli quand [`debut`](Self::debut) rend vrai.
+    pub reglages: Reglages,
+    installation: Installation,
+    dispo: Option<Release>,
+    reponse: Option<Reponse>,
+    erreur: Option<String>,
+    prochaine: Option<Instant>,
+    /// Copper-setup, si cette appli vient de lui (cherché une fois, hors de l'interface).
+    copper: Option<Arc<Mutex<Option<PathBuf>>>>,
+    /// Le bloc est affiché : il montre déjà ce que dirait le bandeau.
+    bloc_vu: bool,
+    bloc_dessine: bool,
+    modifie: bool,
+}
+
+fn maintenant() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn en_test() -> bool {
+    std::env::var_os("SOCLE_TEST").is_some() || std::env::args().any(|a| a == "--test-hors-ecran")
+}
+
+impl MiseAJour {
+    /// Ne fait rien d'autre que se souvenir : la recherche part au premier [`debut`](Self::debut).
+    pub fn new(u: Updater, reglages: Reglages) -> Self {
+        MiseAJour { u, reglages, installation: Installation::default(), dispo: None, reponse: None, erreur: None, prochaine: None, copper: None, bloc_vu: false, bloc_dessine: false, modifie: false }
+    }
+
+    /// À appeler au début de chaque image. Cherche une fois par jour si c'est réglé ainsi (jamais
+    /// en mode test) et reçoit la réponse. Vrai si [`reglages`](Self::reglages) a changé.
+    pub fn debut(&mut self, ctx: &Context) -> bool {
+        self.bloc_vu = std::mem::take(&mut self.bloc_dessine);
+        let recu = self.reponse.as_ref().and_then(|r| r.lock().unwrap_or_else(|e| e.into_inner()).take());
+        if let Some(r) = recu {
+            self.recevoir(r);
+        }
+        if self.reglages.auto && self.reponse.is_none() && self.dispo.is_none() && due(self.reglages.derniere) && self.prochaine.is_none_or(|t| Instant::now() >= t) && !cfg!(test) && !en_test() {
+            self.chercher(ctx);
+        }
+        std::mem::take(&mut self.modifie)
+    }
+
+    fn recevoir(&mut self, r: Result<Option<Release>, String>) {
+        self.reponse = None;
+        match r {
+            Ok(d) => {
+                (self.dispo, self.erreur, self.prochaine) = (d, None, None);
+                self.reglages.derniere = maintenant();
+                self.modifie = true;
+            }
+            Err(e) => {
+                self.erreur = Some(e);
+                self.prochaine = Some(Instant::now() + PATIENCE);
+            }
+        }
+    }
+
+    /// Cherche une nouvelle version tout de suite, sur un thread.
+    pub fn chercher(&mut self, ctx: &Context) {
+        if self.reponse.is_some() {
+            return;
+        }
+        let r: Reponse = Arc::default();
+        self.reponse = Some(r.clone());
+        (self.erreur, self.prochaine) = (None, Some(Instant::now() + PATIENCE));
+        if en_test() || cfg!(test) {
+            return;
+        }
+        let (u, ctx) = (self.u.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let x = crate::catch(|| u.check()).unwrap_or_else(|_| Err(tr!("erreur interne").into()));
+            *r.lock().unwrap_or_else(|e| e.into_inner()) = Some(x);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Nouvelle version trouvée.
+    pub fn disponible(&self) -> Option<&Release> {
+        self.dispo.as_ref()
+    }
+
+    /// Installe la version trouvée (sans effet s'il n'y en a pas, ou si c'est déjà en cours).
+    pub fn installer(&self, ctx: &Context) {
+        if let Some(r) = &self.dispo {
+            let ctx = ctx.clone();
+            self.installation.lancer(&self.u, r, move || ctx.request_repaint());
+        }
+    }
+
+    /// La nouvelle version tourne déjà : enregistrer et fermer l'appli tout de suite.
+    pub fn terminee(&self) -> bool {
+        self.installation.terminee()
+    }
+
+    /// Avancement ou erreur d'une installation, sur toute la largeur de `ui` (rien sinon, ni quand
+    /// le bloc est à l'écran : il le montre). En bas de la fenêtre principale.
+    pub fn bandeau(&self, ui: &mut Ui, p: &Colors) {
+        if !self.bloc_vu {
+            bandeau(ui, p, &self.installation);
+        }
+    }
+
+    /// Pastille « v1.2.3 », visible seulement quand une version existe : à mettre dans la barre du
+    /// haut de la fenêtre principale. Un clic installe ; l'avancement s'y lit aussi.
+    pub fn pastille(&self, ui: &mut Ui, p: &Colors) {
+        let Some(r) = &self.dispo else { return };
+        let etat = self.installation.etat();
+        let texte = if let Etat::EnCours { part, .. } = etat { format!("{:.0} %", part * 100.0) } else { r.tag.clone() };
+        let g = ui.painter().layout_no_wrap(texte, FontId::proportional(12.5), p.on_accent);
+        let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 34.0, 22.0), Sense::click());
+        let fond = if resp.hovered() { crate::theme::blend(p.accent, p.text, 0.15) } else { p.accent };
+        ui.painter().rect_filled(rect, 11.0, fond);
+        crate::icons::paint(ui.painter(), egui::Rect::from_center_size(rect.left_center() + vec2(15.0, 0.0), vec2(14.0, 14.0)), Icon::Download, p.on_accent);
+        ui.painter().galley(Align2::LEFT_CENTER.align_size_within_rect(g.size(), rect.with_min_x(rect.min.x + 25.0)).min, g, p.on_accent);
+        if resp.on_hover_text(tr!("Mettre à jour {app} : un clic installe et redémarre", app = self.u.nom())).clicked() {
+            self.installer(ui.ctx());
+        }
+    }
+
+    /// Ligne d'état sous le nom de l'appli.
+    fn situation(&self) -> String {
+        if self.reponse.is_some() {
+            return tr!("Recherche de mises à jour…").to_string();
+        }
+        if let Some(r) = &self.dispo {
+            return tr!("Nouvelle version : {v}", v = r.tag);
+        }
+        if let Some(e) = &self.erreur {
+            return tr!("Recherche impossible : {e}", e = e);
+        }
+        match self.reglages.derniere {
+            0 => tr!("Jamais vérifié").to_string(),
+            t => tr!("À jour, vérifié il y a {d}", d = crate::ui::ago(maintenant().saturating_sub(t) as f32)),
+        }
+    }
+
+    /// Bloc des réglages. En haut des réglages de l'appli et de sa fenêtre Apparence.
+    pub fn bloc(&mut self, ui: &mut Ui, p: &Colors) {
+        self.bloc_dessine = true;
+        if self.copper.is_none() {
+            let c: Arc<Mutex<Option<PathBuf>>> = Arc::default();
+            self.copper = Some(c.clone());
+            let ctx = ui.ctx().clone();
+            if !cfg!(test) && !en_test() && std::env::current_exe().is_ok_and(|e| copper::installee(&e)) {
+                std::thread::spawn(move || {
+                    *c.lock().unwrap_or_else(|e| e.into_inner()) = copper::copper();
+                    ctx.request_repaint();
+                });
+            }
+        }
+        ui.label(RichText::new(tr!("Mise à jour")).size(crate::theme::taille::TITRE).strong());
+        ui.add_space(4.0);
+        if self.installation.etat() != Etat::Repos {
+            bandeau(ui, p, &self.installation);
+            return;
+        }
+        ui.add(Label::new(RichText::new(format!("{} {}", self.u.nom(), self.u.current)).color(p.text)).wrap());
+        let couleur = if self.dispo.is_some() { p.accent } else { p.muted };
+        ui.add(Label::new(RichText::new(self.situation()).color(couleur)).wrap());
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if self.dispo.is_some() {
+                if Bouton::principal(tr!("Mettre à jour")).show(ui, p).clicked() {
+                    self.installer(ui.ctx());
+                }
+            } else if Bouton::secondaire(tr!("Rechercher")).desactive(self.reponse.is_some()).show(ui, p).clicked() {
+                let ctx = ui.ctx().clone();
+                self.chercher(&ctx);
+            }
+            let setup = self.copper.as_ref().and_then(|c| c.lock().unwrap_or_else(|e| e.into_inner()).clone());
+            if let Some(setup) = setup
+                && Bouton::secondaire(tr!("Tout mettre à jour")).infobulle(tr!("Ouvre Copper, qui met à jour toutes les applis installées")).show(ui, p).clicked()
+                && let Err(e) = copper::tout_mettre_a_jour(&setup, crate::i18n::current())
+            {
+                self.erreur = Some(e.to_string());
+            }
+        });
+        ui.add_space(4.0);
+        if ui.checkbox(&mut self.reglages.auto, tr!("Vérifier une fois par jour")).changed() {
+            self.modifie = true;
+        }
+    }
+
+    /// Impose ce qui est affiché (captures et tests des applis).
+    #[doc(hidden)]
+    pub fn montrer(&mut self, dispo: Option<Release>, etat: Etat, copper: bool) {
+        if let Some(r) = &dispo {
+            self.installation.montrer(&self.u, r, etat);
+        }
+        self.dispo = dispo;
+        self.copper = Some(Arc::new(Mutex::new(copper.then(PathBuf::new))));
+    }
+}
 
 /// Dessine l'état de `i` sur toute la largeur de `ui` (rien au repos). Vrai quand la nouvelle
 /// version tourne : enregistrer et fermer l'appli tout de suite.
@@ -117,5 +349,58 @@ mod tests {
         for (t, r) in image(&ctx, &i, 300.0, vec![]).0 {
             assert!(r.max.x <= 300.0, "« {t} » dépasse : {r:?}");
         }
+    }
+
+    fn textes(m: &mut MiseAJour, quoi: impl Fn(&mut MiseAJour, &mut Ui, &Colors)) -> Vec<String> {
+        let (ctx, p) = (egui::Context::default(), crate::theme::palette(true));
+        let mut s = vec![];
+        for _ in 0..2 {
+            let mut out = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(500.0, 400.0))), ..Default::default() }, |ui| {
+                m.debut(ui.ctx());
+                quoi(m, ui, &p);
+            });
+            out.textures_delta.clear();
+            s = out.shapes.iter().filter_map(|s| if let Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+        }
+        s
+    }
+
+    #[test]
+    fn bloc_dit_ce_qu_il_en_est() {
+        let mut m = MiseAJour::new(U, Reglages::default());
+        let a = |t: &[String], s: &str| t.iter().any(|t| t.contains(s));
+        let t = textes(&mut m, |m, ui, p| m.bloc(ui, p));
+        assert!(a(&t, "App 1.0.0") && a(&t, "Jamais vérifié") && a(&t, "Rechercher") && !a(&t, "Tout mettre à jour"), "{t:?}");
+        m.recevoir(Ok(None));
+        assert!(m.debut(&egui::Context::default()) && m.reglages.derniere > 0, "à enregistrer");
+        assert!(a(&textes(&mut m, |m, ui, p| m.bloc(ui, p)), "À jour, vérifié il y a"));
+        m.recevoir(Err("pas de connexion".into()));
+        assert!(a(&textes(&mut m, |m, ui, p| m.bloc(ui, p)), "pas de connexion"));
+        assert!(m.prochaine.is_some_and(|t| t > Instant::now()), "hors ligne : pas de nouvel essai à chaque image");
+        m.recevoir(Ok(Some(release())));
+        let t = textes(&mut m, |m, ui, p| m.bloc(ui, p));
+        assert!(a(&t, "Nouvelle version : v2.0.0") && a(&t, "Mettre à jour") && !a(&t, "Rechercher"), "{t:?}");
+        m.montrer(Some(release()), Etat::Repos, true);
+        assert!(a(&textes(&mut m, |m, ui, p| m.bloc(ui, p)), "Tout mettre à jour"));
+    }
+
+    #[test]
+    fn pastille_seulement_s_il_y_a_une_version() {
+        let mut m = MiseAJour::new(U, Reglages::default());
+        assert!(textes(&mut m, |m, ui, p| m.pastille(ui, p)).is_empty());
+        m.montrer(Some(release()), Etat::Repos, false);
+        assert_eq!(textes(&mut m, |m, ui, p| m.pastille(ui, p)), ["v2.0.0"]);
+        m.montrer(Some(release()), Etat::EnCours { etape: Etape::Telechargement, part: 0.42 }, false);
+        assert_eq!(textes(&mut m, |m, ui, p| m.pastille(ui, p)), ["42 %"]);
+    }
+
+    #[test]
+    fn erreur_dite_une_seule_fois() {
+        // réglages ouverts : le bloc la montre, pas le bandeau du bas
+        let mut m = MiseAJour::new(U, Reglages::default());
+        m.montrer(Some(release()), Etat::Echec(Erreur::Connexion), false);
+        let n = |t: Vec<String>| t.iter().filter(|t| t.contains("Pas de connexion")).count();
+        assert_eq!(n(textes(&mut m, |m, ui, p| m.bandeau(ui, p))), 1);
+        assert_eq!(n(textes(&mut m, |m, ui, p| { m.bandeau(ui, p); m.bloc(ui, p) })), 1);
     }
 }

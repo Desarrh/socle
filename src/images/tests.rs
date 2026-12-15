@@ -121,9 +121,8 @@ fn pool_et_annulation() {
     // demandes identiques : une seule en file, même id
     let mut lent = Pool::new(1, None, || {});
     let a = lent.request(dir().join("inexistant-1.png"), 0);
-    let b = lent.request(&p, 0);
-    let c = lent.request(&p, 0);
-    assert_eq!(b, c, "demande dédoublonnée");
+    // (le thread peut prendre la première avant que la seconde arrive : on recommence)
+    let b = (0..100).find_map(|_| { let (b, c) = (lent.request(&p, 0), lent.request(&p, 0)); (b == c).then_some(b) }).expect("demande dédoublonnée");
     assert_ne!(a, b);
     assert!(lent.pending() <= 2);
     // demandes annulées : rien n'est livré

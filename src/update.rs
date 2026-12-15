@@ -17,7 +17,7 @@
 //! antivirus, ou arrêté aussitôt : l'ancienne version est remise en place et l'erreur le dit.
 //! L'ancien ne peut pas rester ouvert plus longtemps (5 s par exemple) : il tient l'instance
 //! unique, les raccourcis globaux et l'icône de notification dont le nouveau a besoin, et le
-//! nouveau n'attend l'instance unique que 3 s. La suite est couverte par l'essai ci-dessous.
+//! nouveau n'attend l'instance unique que 15 s. La suite est couverte par l'essai ci-dessous.
 //!
 //! **Essai et retour arrière** (v0.1.6) : après l'installation, la nouvelle version est « à
 //! l'essai » (témoin `<exe>.essai`) et l'ancien exe `.old` est gardé. L'app appelle :
@@ -160,7 +160,28 @@ pub fn is_after_update() -> bool {
     std::env::args().any(|a| a == RELAUNCH_FLAG || a == ROLLBACK_FLAG || a == "--after-update")
 }
 
+/// Arguments de la ligne de commande, sans ceux que le socle ajoute en relançant l'appli : une
+/// appli qui lit des commandes ou des fichiers dans ses arguments ne doit pas y voir `--apres-maj`.
+pub fn arguments() -> Vec<String> {
+    sans_drapeaux(std::env::args().skip(1))
+}
+
+fn sans_drapeaux(a: impl Iterator<Item = String>) -> Vec<String> {
+    a.filter(|a| ![RELAUNCH_FLAG, ROLLBACK_FLAG, "--after-update"].contains(&a.as_str())).collect()
+}
+
 impl Updater {
+    /// Nom affiché de l'appli : celui de son exe, sinon de son dépôt.
+    pub fn nom(&self) -> String {
+        match self.exe_name {
+            Some(e) => e.trim_end_matches(".exe").to_string(),
+            None => {
+                let n = self.repo.rsplit('/').next().unwrap_or_default();
+                n.chars().next().map(|c| c.to_uppercase().chain(n.chars().skip(1)).collect()).unwrap_or_default()
+            }
+        }
+    }
+
     /// Interroge GitHub (bloquant, ~0,3–1 s : à appeler sur un thread). `Ok(None)` = à jour.
     pub fn check(&self) -> Result<Option<Release>, String> {
         let ua = format!("User-Agent: {}-updater", self.repo.rsplit('/').next().unwrap_or("socle"));
@@ -235,6 +256,8 @@ type Recuperer<'a> = &'a dyn Fn(&str, &Path, &dyn Fn(f32)) -> Result<(), Erreur>
 fn installer(exe: &Path, exe_name: Option<&str>, r: &Release, recuperer: Recuperer, progres: &dyn Fn(Etape, f32)) -> Result<PathBuf, Erreur> {
     progres(Etape::Telechargement, 0.0);
     verifier_dossier(exe)?;
+    // Copper remplace peut-être cet exe en ce moment ; tenu jusqu'à la fin
+    let _verrou = crate::copper::verrou(exe).ok_or_else(|| Erreur::Remplacement(crate::tr!("Copper la met déjà à jour").into()))?;
     // Dossier nommé par le PID seulement : la version vient du réseau, elle n'entre pas dans un chemin.
     let tmp = std::env::temp_dir().join(format!("socle-maj-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -649,16 +672,35 @@ fn startup_at(exe: &Path, spawn: &dyn Fn(&Path) -> Result<(), String>) -> Startu
 }
 
 /// Après la première image affichée par la nouvelle version : l'essai est réussi, l'ancien exe
-/// est supprimé. Sans effet hors essai.
-pub fn confirm_started() {
+/// est supprimé. Sans effet hors essai. Vrai une seule fois, juste après une mise à jour réussie.
+pub fn confirm_started() -> bool {
+    std::env::current_exe().is_ok_and(|exe| confirm_at(&exe))
+}
+
+fn confirm_at(exe: &Path) -> bool {
+    let fait = std::fs::remove_file(side(exe, "essai")).is_ok();
+    if fait {
+        cleanup_at(exe);
+    }
+    fait
+}
+
+/// Appli livrée sous plusieurs noms (`Lookout.exe` et sa copie `Vigie.exe`) : après une mise à
+/// jour réussie, les autres fichiers **déjà présents** à côté de l'exe deviennent des copies
+/// exactes de celui-ci. À appeler quand [`confirm_started`] rend vrai, avec tous les noms.
+pub fn accorder_copies(noms: &[&str]) {
     if let Ok(exe) = std::env::current_exe() {
-        confirm_at(&exe);
+        accorder_copies_de(&exe, noms);
     }
 }
 
-fn confirm_at(exe: &Path) {
-    if std::fs::remove_file(side(exe, "essai")).is_ok() {
-        cleanup_at(exe);
+fn accorder_copies_de(exe: &Path, noms: &[&str]) {
+    for nom in noms {
+        let copie = exe.with_file_name(nom);
+        let elle_meme = exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(nom));
+        if !elle_meme && copie.is_file() && sha256_file(&copie) != sha256_file(exe) && replace_exe(&copie, exe).is_ok() {
+            cleanup_at(&copie); // l'ancienne copie, si elle ne tourne plus
+        }
     }
 }
 
@@ -837,6 +879,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn drapeaux_internes_caches_aux_applis() {
+        let a = ["--apres-maj", "C:\\Dev", "--demarrage", "--retour-maj", "--after-update"].map(String::from);
+        assert_eq!(sans_drapeaux(a.into_iter()), ["C:\\Dev", "--demarrage"]);
+    }
+
+    #[test]
+    fn copies_sous_un_autre_nom_accordees() {
+        let d = dossier("copies");
+        let (exe, vieille) = (d.join("Lookout.exe"), d.join("Vigie.exe"));
+        std::fs::write(&exe, "v2").unwrap();
+        std::fs::write(&vieille, "v1").unwrap();
+        accorder_copies_de(&exe, &["Lookout.exe", "Vigie.exe", "Absente.exe"]);
+        assert_eq!((lu(&exe), lu(&vieille)), ("v2".into(), "v2".into()));
+        assert!(!d.join("Absente.exe").exists(), "aucune copie n'est créée");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2, "rien d'autre ne reste");
+        // l'ancienne copie tourne encore : remplacée quand même
+        std::fs::remove_file(&vieille).unwrap();
+        let t = Tourne::depuis(&vieille);
+        accorder_copies_de(&exe, &["Lookout.exe", "Vigie.exe"]);
+        assert_eq!(lu(&vieille), "v2");
+        drop(t);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     /// Essai d'une nouvelle version : 2 démarrages sans confirmation tolérés, puis retour à
     /// l'ancienne, relancée, et version refusée. Avec confirmation : l'ancien exe disparaît.
     #[test]
@@ -1009,6 +1076,19 @@ mod tests {
         assert_eq!(res, Err(Erreur::DossierProtege(app.clone())));
         assert!(!demande.get(), "rien n'a été téléchargé");
         assert!(res.unwrap_err().to_string().contains("app"), "le message nomme le dossier");
+        assert_eq!(lu(&exe), "v1");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn copper_ou_l_appli_jamais_les_deux() {
+        let d = dossier("verrou-copper");
+        let exe = d.join("app.exe");
+        std::fs::write(&exe, "v1").unwrap();
+        let (r, _) = release(&d, b"MZ v2");
+        let v = crate::copper::verrou(&exe).unwrap();
+        assert!(matches!(installer(&exe, None, &r, &|_, _, _| panic!("rien ne doit être téléchargé"), &rien), Err(Erreur::Remplacement(_))));
+        drop(v);
         assert_eq!(lu(&exe), "v1");
         let _ = std::fs::remove_dir_all(d);
     }

@@ -1,6 +1,6 @@
 [package]
 name = "socle"
-version = "0.6.2"
+version = "0.7.0"
 edition = "2024"
 description = "Socle commun des applis egui de Desarrh : thème, icônes, composants, recherche floue, palette Ctrl+K, images, utilitaires"
 license = "GPL-3.0-or-later"
@@ -14,7 +14,7 @@ theme = ["dep:egui"]
 icons = ["dep:egui"]
 keys = ["dep:egui"]                                  # raccourcis compatibles AZERTY (Ctrl+chiffre)
 ui = ["theme", "icons", "keys", "fuzzy"]                    # composants + palette Ctrl+K + champ d'autocomplétion
-habillage = ["ui", "images", "dep:serde", "dep:serde_json", "dep:windows-sys", "windows-sys/Win32_System_Registry", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Memory", "windows-sys/Win32_System_LibraryLoader", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_UI_HiDpi", "windows-sys/Win32_UI_Input_KeyboardAndMouse", "dep:windows", "windows/Win32_UI_Shell"] # fond d'image, verre, accent tiré de l'image, identité des applis, onglet Apparence
+habillage = ["ui", "images", "dep:serde", "dep:serde_json", "dep:windows-sys", "windows-sys/Win32_System_Registry", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Memory", "windows-sys/Win32_System_LibraryLoader", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_Graphics_Dwm", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_UI_HiDpi", "windows-sys/Win32_UI_Input_KeyboardAndMouse", "dep:windows", "windows/Win32_UI_Shell"] # fond d'image, verre, accent tiré de l'image, identité des applis, onglet Apparence
 # --- logique pure (sans egui) ---
 fuzzy = ["dep:memchr"]                               # recherche floue + autocomplétion (historique)
 # --- images ---
@@ -28,7 +28,7 @@ settings = ["dep:serde", "dep:serde_json"]           # %APPDATA%\<App>\settings.
 crash = []                                           # crash.log + signalement au lancement suivant
 testmode = ["dep:egui", "dep:windows-sys", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_Storage_Xps"]  # règle n° 0 : fenêtre invisible (opacité 0), sans focus, capture PrintWindow
 instance = ["dep:windows-sys"]                       # instance unique (mutex + tube nommé)
-update = ["dep:serde_json", "dep:zip", "dep:sha2", "dep:windows-sys"]               # mise à jour GitHub Releases (curl.exe)
+update = ["dep:serde", "dep:serde_json", "dep:zip", "dep:sha2", "dep:windows-sys", "windows-sys/Win32_System_Registry"]               # mise à jour GitHub Releases (curl.exe)
 # tout, pour la démo et les tests
 full = ["ui", "habillage", "images", "img-exr", "img-svg", "img-jxl", "img-wic", "settings", "crash", "instance", "update", "testmode"]
 
@@ -63,6 +63,10 @@ required-features = ["ui", "images"]
 [[example]]
 name = "testmode_check"
 required-features = ["testmode", "theme"]
+
+[[example]]
+name = "banc_deplacement"
+required-features = ["habillage", "testmode"]
 
 [[example]]
 name = "controle_061"

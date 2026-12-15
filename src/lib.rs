@@ -58,6 +58,9 @@ pub mod instance;
 #[cfg(feature = "update")]
 pub mod update;
 
+#[cfg(all(feature = "update", windows))]
+pub mod copper;
+
 #[cfg(all(feature = "testmode", windows))]
 pub mod testmode;
 

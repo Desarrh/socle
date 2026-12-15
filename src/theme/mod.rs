@@ -11,6 +11,8 @@ pub mod couleur;
 #[cfg(feature = "habillage")]
 pub mod bureau;
 #[cfg(feature = "habillage")]
+mod fin;
+#[cfg(feature = "habillage")]
 pub mod fond;
 #[cfg(feature = "habillage")]
 pub mod habillage;
@@ -22,6 +24,9 @@ pub mod perso;
 pub mod pipette;
 #[cfg(feature = "habillage")]
 pub mod selecteur;
+#[cfg(feature = "habillage")]
+#[doc(hidden)]
+pub mod suivi;
 #[cfg(feature = "habillage")]
 pub use habillage::{Apparence, CouleursTheme, Habillage, Vitre, ModeAccent, ModeTheme, Retour, verre};
 #[cfg(feature = "habillage")]

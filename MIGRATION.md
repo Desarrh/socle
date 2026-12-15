@@ -459,3 +459,18 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
 
 - Sélecteur de couleur : le code hexa est centré dans son champ, quelle que soit la hauteur des lignes de l'appli.
 - **`theme::pipette::ouverte()`** : la pipette prend le focus. Une appli dont la fenêtre se cache à la perte du focus doit l'ignorer tant que `ouverte()` est vrai, sinon elle se ferme au clic sur la pipette (remplace la recherche d'une fenêtre « SoclePipette »).
+
+## 27. v0.7.0 : le curseur décide, fond fixe, déplacement fluide, mises à jour au même endroit
+
+- **Teinte et flou du verre** : appliqués tels quels sur tous les fonds, sans renfort automatique. À 0 et 0, le panneau est l'image elle-même. Sans choix de l'utilisateur, la teinte de départ est calculée pour que le texte se lise ; le curseur la montre et part d'elle. Le flou est continu depuis 0 et calculé en 16 bits (plus de bandes ni de blocs).
+- **Fond « Windows » fixe** : `Apparence::vitre.fixe`, choix « Suit le bureau / Fixe » dans l'onglet Apparence.
+- **Déplacement** : `Habillage::suivre` redessine le fond avant que la fenêtre bouge, calé sur le rafraîchissement de l'écran, sans refaire l'interface.
+- **Mises à jour** : `socle::ui::maj::MiseAJour` (bloc des réglages, pastille, bandeau, recherche quotidienne, « Tout mettre à jour » si l'appli vient de Copper ≥ 0.3.0). `socle::copper` : côté appli du contrat de Copper.
+- `instance::start` attend 15 s (au lieu de 3) l'ancienne instance après une mise à jour. `update::arguments()` : arguments sans `--apres-maj` et consorts. `update::confirm_started()` rend vrai juste après une mise à jour ; `update::accorder_copies(&[…])` remet alors les autres noms de l'exe au même contenu.
+- **À faire dans une appli** :
+  1. `tag = "v0.7.0"`.
+  2. Moteur de rendu partagé : `Rc<RefCell<EguiSoftwareRender>>`, et `.borrow_mut().render(…)`.
+  3. Après `set_fenetre` : `let r = renderer.clone(); hab.suivre(move |px, w, h| if let Ok(mut r) = r.try_borrow_mut() { r.blit_canvas_to_buffer(&mut BufferMutRef::new(bytemuck::cast_slice_mut(px), w, h)) });`. Garder la ligne `Moved` : elle ne sert plus que si Windows refuse.
+  4. Un champ `maj: MiseAJour` (`MiseAJour::new(UPDATER, reglages.maj.clone())`) et un réglage `maj: socle::ui::maj::Reglages`. À chaque image : `if self.maj.debut(ctx) { réglages.maj = self.maj.reglages.clone(); enregistrer }`, `self.maj.pastille(ui, &pal)` dans une barre toujours visible, `self.maj.bandeau(ui, &pal)` en bas, et `if self.maj.terminee() { enregistrer puis quitter }`. `self.maj.bloc(ui, &pal)` en haut des réglages **et** de la fenêtre Apparence. Retirer l'ancien code de mise à jour.
+  5. `copper::ecouter(move || …)` au démarrage : enregistrer et se fermer en moins de 15 s, sans question. `copper::Occupe::nouveau()` gardé tant qu'un travail n'est pas enregistré.
+  6. Lire la ligne de commande par `update::arguments()`.

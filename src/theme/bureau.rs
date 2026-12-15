@@ -5,14 +5,14 @@
 //! - L'image nette de chaque écran est un fichier **projeté en mémoire**
 //!   (`%LOCALAPPDATA%\Socle\bureau\*.px`) : toutes les applis partagent les mêmes pages, et seules
 //!   celles affichées comptent.
-//! - Le verre dépoli (flou, teinte au contraste vérifié) est propre à chaque appli, à
-//!   demi-résolution.
+//! - Le verre dépoli (flou et teinte, exactement ceux des réglages) est propre à chaque appli, à
+//!   demi-résolution dès que le flou le permet.
 //! - [`Veille`] attend les changements de fond d'écran dans le registre, sans jamais sonder.
 
 use super::couleur;
+use super::fin::{Fin, flou_continu, variance};
 use super::fond::{self, Calques, Fond, Teintes, Zone};
 use crate::Cancel;
-use egui::Color32;
 use image::RgbaImage;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -83,9 +83,24 @@ impl Bureau {
 // Lecture du bureau
 // ---------------------------------------------------------------------------------------------
 
+static IMPOSE: std::sync::Mutex<Option<Bureau>> = std::sync::Mutex::new(None);
+
+/// Fait croire à un autre bureau (captures, tests) : le vrai fond d'écran n'est jamais touché.
+#[doc(hidden)]
+pub fn imposer(b: Option<Bureau>) {
+    *IMPOSE.lock().unwrap_or_else(|e| e.into_inner()) = b;
+}
+
+pub(super) fn impose() -> Option<Bureau> {
+    IMPOSE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 /// Lit les écrans, leur image, le mode et la couleur (`IDesktopWallpaper`). À appeler sur un
 /// thread à soi : initialise COM et le rend conscient du DPI de chaque écran.
 pub fn lire() -> Result<Bureau, String> {
+    if let Some(b) = impose() {
+        return Ok(b);
+    }
     use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows::Win32::UI::Shell::{DWPOS_CENTER, DWPOS_FIT, DWPOS_SPAN, DWPOS_STRETCH, DWPOS_TILE, DesktopWallpaper, IDesktopWallpaper};
     use windows::core::{PCWSTR, PWSTR};
@@ -268,7 +283,7 @@ fn quart_de(w: u32, h: u32) -> (usize, usize) {
 }
 
 /// Réduction par quatre (moyenne des blocs).
-fn reduire(px: &[u32], w: usize, h: usize) -> Vec<u32> {
+pub(super) fn reduire(px: &[u32], w: usize, h: usize) -> Vec<u32> {
     let (qw, qh) = quart_de(w as u32, h as u32);
     let mut out = Vec::with_capacity(qw * qh);
     for qy in 0..qh {
@@ -400,7 +415,6 @@ fn menage(dossier: &Path, b: &Bureau) {
 struct Calque {
     px: Pixels,
     w: usize,
-    h: usize,
     demi: bool,
 }
 
@@ -408,102 +422,53 @@ struct Calque {
 pub struct EcranPret {
     pub rect: RectI,
     base: Calque,
-    verre: Calque,
+    /// `None` : flou et teinte à 0, le verre est l'image elle-même.
+    verre: Option<Calque>,
     /// Image réduite (480 px de large au plus), pour l'aperçu et l'accent.
     petit: (u32, u32, Vec<u32>),
 }
 
-/// Le texte se lit (contraste ≥ 4,5) sur ce pixel de verre, et sur les boutons et lignes
-/// survolées posés dessus (`soft`, `hover_bg` : blanc à 10 % en sombre, noir à 7 % en clair).
-fn lisible_dessus(p: u32, t: Teintes) -> bool {
-    let lt = couleur::luminance(t.texte);
-    let clair = lt > couleur::luminance(t.verre);
-    let mut dessus = [p];
-    fond::teinter(&mut dessus, if clair { Color32::WHITE } else { Color32::BLACK }, if clair { 0.10 } else { 0.07 });
-    [p, dessus[0]].into_iter().all(|p| fond::lisible(couleur::luminance_u32(p), lt, clair, couleur::CONTRASTE_TEXTE))
+/// Teinte du verre tant que l'utilisateur n'a rien choisi : celle de l'appli, ou plus s'il le faut
+/// pour que le texte se lise (4,5 de contraste) presque partout. La même partout : le curseur la
+/// montre, et le bouger part d'elle sans à-coup.
+fn teinte_auto(nets: &[(RectI, Net)], f: &Fond, t: Teintes) -> f32 {
+    let clair = couleur::luminance(t.texte) > couleur::luminance(t.verre);
+    nets.iter().fold(f.verre.clamp(0.0, 1.0), |a, (r, net)| {
+        let (qw, qh) = quart_de(r.w(), r.h());
+        let mut q = Fin::depuis(&net.quart, qw, qh);
+        q.flouter((variance(f.flou.clamp(0.0, 1.0) * 64.0) + variance(f.flou_verre.clamp(0.0, 1.0) * 40.0)) / 16.0);
+        q.teinter(t.fond, f.voile);
+        a.max(couleur::opacite_min(fond::centile(&q.vers_u32(), if clair { 0.95 } else { 0.05 }), t.verre, t.texte, couleur::CONTRASTE_TEXTE))
+    })
 }
 
-/// Teinte le verre de `demandee`, et davantage **seulement là où** le texte ne se lirait pas : un
-/// coin de ciel clair n'assombrit pas toute l'image.
-fn teinter_lisible(px: &mut [u32], t: Teintes, demandee: f32) {
-    const N: usize = 1024;
-    let assez = |p: u32, mut a: f32| loop {
-        let mut q = [p];
-        fond::teinter(&mut q, t.verre, a);
-        if a >= 1.0 || lisible_dessus(q[0], t) {
-            return (q[0], a);
-        }
-        a = (a + 0.01).min(1.0);
-    };
-    // point de départ par luminance (racine : plus fin dans les sombres), calculé sur un gris
-    let table: Vec<f32> = (0..N)
-        .map(|i| {
-            let l = (i as f32 / N as f32).powi(2);
-            let g = (if l <= 0.003_130_8 { l * 12.92 } else { 1.055 * l.powf(1.0 / 2.4) - 0.055 } * 255.0) as u32;
-            assez(g * 0x01_0101, demandee).1
-        })
-        .collect();
-    for p in px {
-        let i = ((couleur::luminance_u32(*p).sqrt() * N as f32) as usize).min(N - 1);
-        *p = assez(*p, table[i]).0;
-    }
-}
-
-/// `f` : flou et voile de l'image, flou et teinte minimale du verre (le reste est ignoré).
-fn habiller(net: Net, rect: RectI, f: &Fond, t: Teintes) -> EcranPret {
+/// `f` : flou et voile de l'image, flou du verre ; `teinte` : celle du verre.
+fn habiller(net: Net, rect: RectI, f: &Fond, t: Teintes, teinte: f32) -> EcranPret {
     let (w, h) = (rect.w() as usize, rect.h() as usize);
     let (qw, qh) = quart_de(rect.w(), rect.h());
-    let (dw, dh) = (w.div_ceil(2), h.div_ceil(2));
-    let flou = f.flou.clamp(0.0, 1.0) * 64.0;
+    let (v_fond, v_verre) = (variance(f.flou.clamp(0.0, 1.0) * 64.0), variance(f.flou_verre.clamp(0.0, 1.0) * 40.0));
+    let calque = |(px, demi): (Vec<u32>, bool)| Calque { px: Pixels::Memoire(px), w: if demi { w.div_ceil(2) } else { w }, demi };
     // réduction tirée du quart : relire l'image nette chargerait tout son fichier en mémoire
     let pw = rect.w().min(480);
     let ph = (rect.h() * pw / rect.w()).max(1);
     let mut petit: Vec<u32> = (0..ph as usize).flat_map(|y| (0..pw as usize).map(move |x| (x, y))).map(|(x, y)| net.quart[y * qh / ph as usize * qw + x * qw / pw as usize]).collect();
     fond::teinter(&mut petit, t.fond, f.voile);
-    let base = if flou >= 2.0 {
-        let mut q = net.quart.clone();
-        fond::flouter(&mut q, qw, qh, flou / 4.0);
-        fond::teinter(&mut q, t.fond, f.voile);
-        Calque { px: Pixels::Memoire(fond::agrandir(&q, qw, qh, dw, dh)), w: dw, h: dh, demi: true }
-    } else if f.voile > 0.0 {
-        let mut v = net.px.to_vec();
-        fond::teinter(&mut v, t.fond, f.voile);
-        Calque { px: Pixels::Memoire(v), w, h, demi: false }
-    } else {
-        Calque { px: net.px, w, h, demi: false }
-    };
 
-    let flou_verre = f.flou_verre.clamp(0.0, 1.0) * 40.0;
-    let mut src = if flou_verre >= 4.0 {
-        let mut q = net.quart;
-        fond::flouter(&mut q, qw, qh, flou_verre / 4.0);
-        fond::teinter(&mut q, t.fond, f.voile);
-        Some(q)
-    } else {
-        None
-    };
-    let teinte = f.verre.clamp(0.0, 1.0);
-    let verre = match &mut src {
-        Some(q) => {
-            teinter_lisible(q, t, teinte);
-            Calque { px: Pixels::Memoire(fond::agrandir(q, qw, qh, dw, dh)), w: dw, h: dh, demi: true }
-        }
-        // verre net ou presque : l'image elle-même, teintée
-        None => {
-            let mut v = base.px.to_vec();
-            let r = flou_verre / if base.demi { 2.0 } else { 1.0 };
-            fond::flouter(&mut v, base.w, base.h, r);
-            teinter_lisible(&mut v, t, teinte);
-            Calque { px: Pixels::Memoire(v), w: base.w, h: base.h, demi: base.demi }
-        }
-    };
+    // le verre prolonge l'image : à 0 de flou et de teinte, c'est elle, voile et flou compris
+    let verre = (v_verre > 0.0 || teinte > 0.0).then(|| {
+        calque(flou_continu(&net.px, &net.quart, w, h, v_fond + v_verre, |x| {
+            x.teinter(t.fond, f.voile);
+            x.teinter(t.verre, teinte);
+        }))
+    });
+    let base = if v_fond > 0.0 || f.voile > 0.0 { calque(flou_continu(&net.px, &net.quart, w, h, v_fond, |x| x.teinter(t.fond, f.voile))) } else { Calque { px: net.px, w, demi: false } };
     EcranPret { rect, base, verre, petit: (pw, ph, petit) }
 }
 
 /// Tout le travail d'un thread : chaque écran prêt, plus un résumé réduit (aperçu, accent,
-/// lisibilité) de l'écran où se trouve `fenetre`.
-pub(crate) fn preparer(dossier: &Path, b: &Bureau, fenetre: (i32, i32), f: &Fond, t: Teintes, cancel: &Cancel) -> Result<(Vec<EcranPret>, Calques), String> {
-    let mut prets = Vec::new();
+/// lisibilité) de l'écran où se trouve `fenetre`, et la teinte du verre appliquée.
+pub(crate) fn preparer(dossier: &Path, b: &Bureau, fenetre: (i32, i32), f: &Fond, t: Teintes, cancel: &Cancel) -> Result<(Vec<EcranPret>, Calques, f32), String> {
+    let mut nets = Vec::new();
     for e in &b.ecrans {
         // une image illisible laisse la couleur du bureau, comme Windows
         let net = match charger(dossier, b, e, cancel) {
@@ -511,19 +476,28 @@ pub(crate) fn preparer(dossier: &Path, b: &Bureau, fenetre: (i32, i32), f: &Fond
             Err(_) => charger(dossier, b, &EcranBureau { image: None, ..e.clone() }, cancel)?,
             Ok(n) => n,
         };
-        prets.push(habiller(net, e.rect, f, t));
+        nets.push((e.rect, net));
     }
     menage(dossier, b);
+    // choisie par l'utilisateur : tenue telle quelle, jusqu'à 0
+    let teinte = if f.exact { f.verre.clamp(0.0, 1.0) } else { teinte_auto(&nets, f, t) };
+    let mut prets = Vec::new();
+    for (rect, net) in nets {
+        if cancel.is_cancelled() {
+            return Err(String::new());
+        }
+        prets.push(habiller(net, rect, f, t, teinte));
+    }
     let i = b.ecrans.iter().position(|e| e.rect.contient(fenetre.0, fenetre.1)).unwrap_or(0);
-    let resume = resumer(&prets[i], b.ecrans[i].image.clone(), t);
-    Ok((prets, resume))
+    let resume = resumer(&prets[i], b.ecrans[i].image.clone(), t, teinte);
+    Ok((prets, resume, teinte))
 }
 
 /// Calques réduits d'un écran.
-fn resumer(e: &EcranPret, chemin: Option<PathBuf>, t: Teintes) -> Calques {
+fn resumer(e: &EcranPret, chemin: Option<PathBuf>, t: Teintes, teinte: f32) -> Calques {
     let (w, h, base) = e.petit.clone();
     let mut verre = base.clone();
-    teinter_lisible(&mut verre, t, 0.0);
+    fond::teinter(&mut verre, t.verre, teinte);
     let lt = couleur::luminance(t.texte);
     let clair = lt > couleur::luminance(t.verre);
     let pire = fond::centile(&base, if clair { 0.995 } else { 0.005 });
@@ -532,7 +506,7 @@ fn resumer(e: &EcranPret, chemin: Option<PathBuf>, t: Teintes) -> Calques {
         h,
         accent: couleur::dominante(&base, 7).map(|c| couleur::accent_lisible(c, t.verre)),
         texte_lisible_sur_base: fond::lisible(pire, lt, clair, couleur::CONTRASTE_TEXTE),
-        verre_lisible: true,
+        verre_lisible: fond::lisible(fond::centile(e.verre.as_ref().map_or(&verre, |v| &v.px), if clair { 0.95 } else { 0.05 }), lt, clair, couleur::CONTRASTE_TEXTE - 0.1),
         voile_min: couleur::opacite_min(pire, t.verre, t.texte, couleur::CONTRASTE_TEXTE),
         base,
         bw: w,
@@ -571,11 +545,16 @@ fn copier_ligne(c: &Calque, sx: usize, sy: usize, dst: &mut [u32]) {
 /// Remplit la fenêtre (`w × h`, coin à `origine` sur le bureau) : l'image à sa vraie place, le
 /// verre dépoli dans chaque zone, `hors` là où il n'y a pas d'écran.
 pub fn copier(ecrans: &[EcranPret], hors: u32, buf: &mut [u32], w: usize, h: usize, (ox, oy): (i32, i32), zones: &[Zone]) {
-    if buf.len() < w * h || w == 0 {
-        return;
+    if buf.len() >= w * h && w > 0 {
+        copier_bande(ecrans, hors, &mut buf[..w * h], 0, w, h, (ox, oy), zones);
     }
+}
+
+/// [`copier`] pour les seules lignes de `bande`, à partir de la ligne `y0` de la fenêtre.
+pub(super) fn copier_bande(ecrans: &[EcranPret], hors: u32, bande: &mut [u32], y0: usize, w: usize, h: usize, (ox, oy): (i32, i32), zones: &[Zone]) {
     let mut segs = Vec::with_capacity(zones.len());
-    for (y, ligne) in buf.chunks_exact_mut(w).enumerate().take(h) {
+    for (i, ligne) in bande.chunks_exact_mut(w).enumerate() {
+        let y = y0 + i;
         fond::segments(zones, y, w, h, &mut segs);
         let dy = oy + y as i32;
         let mut couvert = 0;
@@ -597,7 +576,7 @@ pub fn copier(ecrans: &[EcranPret], hors: u32, buf: &mut [u32], w: usize, h: usi
             for &(sa, sb) in &segs {
                 let (sa, sb) = (sa.clamp(x, b), sb.clamp(x, b));
                 mettre(&e.base, x, sa);
-                mettre(&e.verre, sa, sb);
+                mettre(e.verre.as_ref().unwrap_or(&e.base), sa, sb);
                 x = sb;
             }
             mettre(&e.base, x, b);
@@ -681,6 +660,7 @@ impl Drop for Veille {
 
 #[cfg(test)]
 mod tests {
+    use egui::Color32;
     use super::*;
 
     const E1: RectI = RectI::new(0, 0, 400, 200);
@@ -750,7 +730,7 @@ mod tests {
         let gauche = RectI::new(-301, -20, 0, 180);
         let pret = |e: RectI| {
             let px = (e.y0..e.y1).flat_map(|y| (e.x0..e.x1).map(move |x| ici(x + 400, y + 100))).collect();
-            habiller(net(px, e.w() as usize, e.h() as usize), e, &Fond { flou: 0.0, voile: 0.0, ..Fond::default() }, teintes(true))
+            habiller(net(px, e.w() as usize, e.h() as usize), e, &Fond { flou: 0.0, voile: 0.0, ..Fond::default() }, teintes(true), 0.45)
         };
         let ecrans = [pret(gauche), pret(E1)];
         let (w, h) = (160usize, 90usize);
@@ -776,32 +756,39 @@ mod tests {
         }
     }
 
+    /// Le retour de l'utilisateur sur la 0.6.1 : « tout au minimum, le panneau reste opaque ».
     #[test]
-    fn verre_lisible_partout() {
-        // damier noir et blanc à gros carreaux : le pire fond possible, dans les deux thèmes
+    fn le_curseur_gagne_et_zero_est_l_image() {
         let (w, h) = (400usize, 200usize);
-        let px: Vec<u32> = (0..w * h).map(|i| if (i % w / 100 + i / w / 100) % 2 == 0 { 0xFFFFFF } else { 0 }).collect();
+        // image claire et contrastée, texte clair : la lisibilité voudrait un verre presque opaque
+        let px: Vec<u32> = (0..w * h).map(|i| if (i % w / 50 + i / w / 50) % 2 == 0 { 0xFFFFFF } else { 0xC0E0FF }).collect();
+        let d = dossier("curseur");
+        let f = d.join("fond.png");
+        RgbaImage::from_fn(400, 200, |x, y| { let p = px[y as usize * w + x as usize]; image::Rgba([(p >> 16) as u8, (p >> 8) as u8, p as u8, 255]) }).save(&f).unwrap();
+        let b = Bureau { ecrans: vec![EcranBureau { rect: E1, image: Some(f) }], mode: Ajustement::Centrer, couleur: 0 };
         for sombre in [true, false] {
             let t = teintes(sombre);
-            let lt = couleur::luminance(t.texte);
-            for flou_verre in [1.0, 0.3, 0.05, 0.0] {
-                for flou in [0.0, 0.5] {
-                    let e = habiller(net(px.clone(), w, h), E1, &Fond { flou, voile: 0.0, verre: 0.0, flou_verre, ..Fond::default() }, t);
-                    let pire = e.verre.px.iter().map(|&p| couleur::contraste_lum(couleur::luminance_u32(p), lt)).fold(f32::MAX, f32::min);
-                    assert!(flou_verre >= 0.1 || e.verre.px.iter().all(|&p| lisible_dessus(p, t)), "et sous les boutons");
-                    assert!(pire >= 4.5 - 0.06, "sombre {sombre}, flou du verre {flou_verre} : {pire}");
-                    let (min, max) = e.verre.px.iter().map(|&p| couleur::luminance_u32(p)).fold((1.0f32, 0.0f32), |(a, b), l| (a.min(l), b.max(l)));
-                    assert!(max - min > 0.01, "le verre laisse encore voir l'image");
-                }
+            let fait = |verre: f32, flou_verre: f32| {
+                let f = Fond { flou: 0.0, voile: 0.0, verre, flou_verre, exact: true, ..Fond::default() };
+                let (e, _, a) = preparer(&d, &b, (0, 0), &f, t, &Cancel::new()).unwrap();
+                assert_eq!(a, verre, "teinte tenue telle quelle");
+                let mut buf = vec![0; w * h];
+                copier(&e, 0, &mut buf, w, h, (0, 0), &[Zone { x0: 0, y0: 0, x1: w as i32, y1: h as i32, r: 0 }]);
+                buf
+            };
+            assert!(fait(0.0, 0.0) == px, "tout au minimum : l'image elle-même, au pixel près");
+            // la teinte monte régulièrement de l'image à la couleur du panneau, sans palier
+            let cible = t.verre.g() as f32;
+            let moyennes: Vec<f32> = (0..=20).map(|i| fait(i as f32 / 20.0, 0.0).iter().map(|p| (p >> 8 & 255) as f32).sum::<f32>() / (w * h) as f32).collect();
+            for (i, m) in moyennes.iter().enumerate() {
+                let attendu = moyennes[0] + (cible - moyennes[0]) * i as f32 / 20.0;
+                assert!((m - attendu).abs() < 1.0, "teinte {} : {m} au lieu de {attendu}", i * 5);
             }
         }
-        // loin du ciel clair, la teinte demandée suffit : rien n'est ajouté
-        let px = (0..w * h).map(|i| if i % w < 40 { 0xFFFFFF } else { 0x200508 }).collect();
-        let t = teintes(true);
-        let e = habiller(net(px, w, h), E1, &Fond { flou: 0.0, voile: 0.0, verre: 0.2, flou_verre: 0.3, ..Fond::default() }, t);
-        let mut attendu = [0x200508];
-        fond::teinter(&mut attendu, t.verre, 0.2);
-        assert_eq!(*e.verre.px.last().unwrap(), attendu[0]);
+        // sans choix de l'utilisateur : assez teinté pour l'essentiel de l'image, pas opaque
+        let (_, r, a) = preparer(&d, &b, (0, 0), &Fond { flou: 0.0, voile: 0.0, ..Fond::default() }, teintes(true), &Cancel::new()).unwrap();
+        assert!((0.5..0.95).contains(&a) && r.verre_lisible, "teinte automatique {a}");
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
@@ -831,7 +818,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == "px")).count(), 3);
         // image illisible : la couleur du bureau, sans erreur
         std::fs::write(&img, b"pas une image").unwrap();
-        let (e, _) = preparer(&d, &b, (0, 0), &Fond { voile: 0.0, ..Fond::default() }, teintes(true), &cancel).unwrap();
+        let (e, _, _) = preparer(&d, &b, (0, 0), &Fond { voile: 0.0, ..Fond::default() }, teintes(true), &cancel).unwrap();
         assert_eq!(e[0].base.px[0], 0x010203);
         drop(e);
         let _ = std::fs::remove_dir_all(d);
@@ -875,7 +862,7 @@ mod tests {
     #[test]
     fn teinte_unie_exacte() {
         let t = Teintes { fond: Color32::BLACK, verre: Color32::from_rgb(10, 20, 30), texte: Color32::WHITE };
-        let e = habiller(net(vec![0x808080; 80_000], 400, 200), E1, &Fond { voile: 0.0, verre: 1.0, ..Fond::default() }, t);
-        assert!(e.verre.px.iter().all(|&p| p == 0x0A141E));
+        let e = habiller(net(vec![0x808080; 80_000], 400, 200), E1, &Fond { voile: 0.0, ..Fond::default() }, t, 1.0);
+        assert!(e.verre.unwrap().px.iter().all(|&p| p == 0x0A141E));
     }
 }

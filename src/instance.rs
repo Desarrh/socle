@@ -81,12 +81,12 @@ fn after_update() -> bool {
 /// Détermine le rôle de ce processus et transmet `args` si une instance tourne déjà.
 /// Coût : ~0,1 ms en instance principale ; une attente seulement si l'autre instance
 /// est en train de démarrer (3 s au plus). Après une mise à jour, l'ancienne instance est en train de se
-/// fermer : on réessaie de prendre le mutex pendant 3 s au plus avant de lui transmettre quoi
-/// que ce soit.
+/// fermer (elle enregistre, rend l'écran ou le son comme avant…) : on réessaie de prendre le mutex
+/// pendant 15 s au plus avant de lui transmettre quoi que ce soit.
 pub fn start(app: &str, args: &[String]) -> Start {
     let (mname, pipe) = names(app);
     let w = wide(&mname);
-    let deadline = Instant::now() + if after_update() { Duration::from_secs(3) } else { Duration::ZERO };
+    let deadline = Instant::now() + if after_update() { Duration::from_secs(15) } else { Duration::ZERO };
     loop {
         let h = unsafe { CreateMutexW(std::ptr::null(), 0, w.as_ptr()) };
         let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
