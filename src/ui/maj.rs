@@ -19,6 +19,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// Bouton secondaire aux couleurs du thème (celui de [`Bouton`] est d'un gris fixe).
+fn secondaire(ui: &mut Ui, p: &Colors, texte: &str, actif: bool) -> egui::Response {
+    let fond = crate::theme::blend(p.popup, p.text, 0.10);
+    let b = Button::new(RichText::new(texte).color(p.text).size(13.0)).fill(fond).stroke((1.0, crate::theme::blend(p.popup, p.text, 0.18))).corner_radius(8.0);
+    ui.add_enabled(actif, b.min_size(vec2(0.0, crate::ui::bouton::HAUTEUR)))
+}
+
 /// À garder dans les réglages de l'appli (`#[serde(default)]`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -210,13 +217,13 @@ impl MiseAJour {
                 if Bouton::principal(tr!("Mettre à jour")).show(ui, p).clicked() {
                     self.installer(ui.ctx());
                 }
-            } else if Bouton::secondaire(tr!("Rechercher")).desactive(self.reponse.is_some()).show(ui, p).clicked() {
+            } else if secondaire(ui, p, tr!("Rechercher"), self.reponse.is_none()).clicked() {
                 let ctx = ui.ctx().clone();
                 self.chercher(&ctx);
             }
             let setup = self.copper.as_ref().and_then(|c| c.lock().unwrap_or_else(|e| e.into_inner()).clone());
             if let Some(setup) = setup
-                && Bouton::secondaire(tr!("Tout mettre à jour")).infobulle(tr!("Ouvre Copper, qui met à jour toutes les applis installées")).show(ui, p).clicked()
+                && secondaire(ui, p, tr!("Tout mettre à jour"), true).on_hover_text(tr!("Ouvre Copper, qui met à jour toutes les applis installées")).clicked()
                 && let Err(e) = copper::tout_mettre_a_jour(&setup, crate::i18n::current())
             {
                 self.erreur = Some(e.to_string());
