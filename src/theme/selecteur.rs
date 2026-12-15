@@ -151,7 +151,8 @@ pub fn selecteur(ui: &mut Ui, p: &Palette, id: Id, couleur: &mut u32) -> bool {
         // le texte en cours de frappe est gardé tant que le champ a le focus
         let champ = id.with("hexa");
         let mut s = ui.data(|d| d.get_temp::<String>(champ)).unwrap_or_else(|| format!("#{:06X}", e.rgb));
-        let resp = ui.add(egui::TextEdit::singleline(&mut s).id(champ).font(egui::TextStyle::Monospace).char_limit(9).desired_width(84.0));
+        // (marges inégales : Consolas dessine ses majuscules haut dans sa ligne)
+        let resp = ui.add(egui::TextEdit::singleline(&mut s).id(champ).font(egui::TextStyle::Monospace).char_limit(9).desired_width(84.0).margin(egui::Margin { left: 8, right: 8, top: 6, bottom: 2 }).align(egui::Align2::LEFT_CENTER));
         if resp.changed()
             && let Some(v) = lire_hexa(&s)
         {
@@ -299,6 +300,29 @@ mod tests {
         assert_eq!(c, 0);
         clic(&ctx, &mut c, carre.right_top());
         assert_eq!(c, 0x00FF00, "une nuance de la teinte choisie");
+    }
+
+    #[test]
+    fn hexa_centre_dans_son_champ() {
+        // dans le menu, avec les polices de Windows et les réglages de Control
+        let ctx = egui::Context::default();
+        super::super::install_fonts(&ctx);
+        ctx.all_styles_mut(|s| (s.spacing.interact_size.y, s.spacing.button_padding) = (28.0, vec2(12.0, 6.0)));
+        let (p, id, mut c) = (super::super::palette(true), Id::unique("menu"), 0x1B2622);
+        egui::Popup::open_id(&ctx, id.with("menu"));
+        let mut formes = vec![];
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 400.0))), ..Default::default() }, |ui| {
+                couleur(ui, &p, id, &mut c);
+            });
+            out.textures_delta.clear();
+            formes = out.shapes;
+        }
+        // encre du texte, et cadre du champ : le plus petit rectangle qui la contient
+        let encre = formes.iter().find_map(|s| if let Shape::Text(t) = &s.shape { Some(t.galley.mesh_bounds.translate(t.pos.to_vec2())) } else { None }).expect("menu ouvert");
+        let champ = formes.iter().filter_map(|s| if let Shape::Rect(r) = &s.shape { Some(r.rect) } else { None }).filter(|r| r.contains_rect(encre)).min_by(|a, b| a.area().total_cmp(&b.area())).unwrap();
+        assert!((champ.center().y - encre.center().y).abs() <= 1.5, "encre {encre:?} dans {champ:?}");
+        assert!(encre.min.x - champ.min.x >= 5.0, "marge à gauche");
     }
 
     #[test]

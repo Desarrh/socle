@@ -454,3 +454,8 @@ API ajoutée : `Habillage::{ligne, densite, arrondi, nuit, fond_affiche, mode_th
   4. Vérifier que `socle::update::rollback_on_panic()` est appelé tôt dans `main`, avant toute attente et avant `instance::start`.
   5. « Télécharger à la main » passe par `egui::OpenUrl` : la feature `links` d'`egui-winit` est nécessaire.
 - Captures et tests d'une appli : `installation.montrer(&updater, &release, etat)`. En mode test, `lancer` ne télécharge rien.
+
+## 26. v0.6.2
+
+- Sélecteur de couleur : le code hexa est centré dans son champ, quelle que soit la hauteur des lignes de l'appli.
+- **`theme::pipette::ouverte()`** : la pipette prend le focus. Une appli dont la fenêtre se cache à la perte du focus doit l'ignorer tant que `ouverte()` est vrai, sinon elle se ferme au clic sur la pipette (remplace la recherche d'une fenêtre « SoclePipette »).

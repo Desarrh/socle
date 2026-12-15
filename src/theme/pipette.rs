@@ -27,6 +27,12 @@ impl Prise {
 /// Une seule pipette à la fois dans l'appli.
 static OUVERTE: AtomicBool = AtomicBool::new(false);
 
+/// La pipette est à l'écran. Elle prend le focus : une appli qui se cache en le perdant doit
+/// rester ouverte tant que c'est vrai.
+pub fn ouverte() -> bool {
+    OUVERTE.load(Ordering::Acquire)
+}
+
 /// Ouvre la pipette ; l'appli est redessinée quand le choix est fait. `None` si elle est déjà
 /// ouverte, ou en mode test (règle n° 0 : rien à l'écran).
 pub fn lancer(ctx: &egui::Context) -> Option<Prise> {
