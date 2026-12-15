@@ -630,6 +630,10 @@ impl Veille {
         let lance = std::thread::Builder::new().name("socle-fond-windows".into()).stack_size(128 * 1024).spawn(move || {
             let armer = || unsafe { RegNotifyChangeKeyValue(k as HKEY, 0, REG_NOTIFY_CHANGE_LAST_SET, ev.0 as _, 1) == 0 };
             while armer() {
+                // armer efface l'évènement : une fin demandée juste avant ne réveillerait personne
+                if fin2.load(Ordering::Acquire) {
+                    break;
+                }
                 ev.attendre();
                 // Windows écrit plusieurs valeurs à la suite : on le laisse finir
                 if !fin2.load(Ordering::Acquire) {
