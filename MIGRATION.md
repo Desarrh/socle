@@ -525,3 +525,7 @@ Couleurs de base : `theme::palette` (crème, bleu nuit), ou les gris de `Habilla
 - Limite atteinte : « GitHub limite les recherches, réessayez dans N min », avec un lien vers la page de la version. La réponse de GitHub n'est jamais montrée.
 - `Release::notes` est vide quand l'API n'a pas servi.
 - Rien à changer dans le code des applis. **À chaque publication**, joindre `SHA256SUMS` : une ligne `<empreinte en minuscules>  <fichier>` par fichier de la version, zip compris, sans BOM. Garder les noms de fichiers actuels : les versions installées (socle < 0.7.4) passent par l'API et `digest`.
+
+## 32. v0.7.5
+
+- `voisines::trouver(&["lecteur-universel"], &["Viewer.exe", "lecteur-universel.exe"])` : exe d'une autre appli, à côté de celui en cours, dans le même dossier de projets ou dans l'installation de Copper. `voisines::racine()` : ce dossier de projets. Ne plus écrire `C:\Dev` dans le code.

@@ -20,6 +20,7 @@
 //! | [`update`] | `update` | mise à jour depuis GitHub Releases |
 //! | [`testmode`] | `testmode` | mode test : fenêtre invisible à l'écran (opacité 0) sans focus, capture PrintWindow, focus egui forcé, priorité basse |
 //! | [`paths`] | toujours compilé | dossiers `%APPDATA%` / `%LOCALAPPDATA%`, écriture atomique |
+//! | [`voisines`] | toujours compilé | retrouver les autres applis de la suite, où que soit leur dossier |
 
 #[cfg(feature = "theme")]
 pub mod theme;
@@ -43,6 +44,8 @@ pub mod ui;
 pub mod images;
 
 pub mod paths;
+
+pub mod voisines;
 
 pub mod i18n;
 
