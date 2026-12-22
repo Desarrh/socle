@@ -529,3 +529,39 @@ Couleurs de base : `theme::palette` (crème, bleu nuit), ou les gris de `Habilla
 ## 32. v0.7.5
 
 - `voisines::trouver(&["lecteur-universel"], &["Viewer.exe", "lecteur-universel.exe"])` : exe d'une autre appli, à côté de celui en cours, dans le même dossier de projets ou dans l'installation de Copper. `voisines::racine()` : ce dossier de projets. Ne plus écrire `C:\Dev` dans le code.
+
+## 33. v0.8.0 : rien n'est perdu, rien n'est coupé
+
+Compatible : aucun appel ne change de forme. `tag = "v0.8.0"`, puis `cargo update -p socle` (nécessaire même avec le `[patch]` local), et le premier tableau est acquis.
+
+### Automatique, sans rien changer dans l'appli
+
+| Sujet | Ce qui change |
+|---|---|
+| **Réglages** (`settings::load`, `load_from`, `save`, `save_to`, `Saver`) | Fichier verrouillé : réessayé pendant 1,5 s, puis valeurs d'office **et plus aucune écriture** dans ce fichier (`save` rend une erreur, `write_atomic` aussi). Abîmé : copié en `.bad`, `.bad2`… sans écraser les copies d'avant. Une valeur incomprise reprend seule sa valeur d'office. Champs inconnus et valeurs incomprises restent dans le fichier. Ce qui est modifié à la main pendant que l'appli tourne n'est plus écrasé. Marque UTF-8 du Bloc-notes et virgule en trop acceptées |
+| `Saver` | Écriture ratée : gardée et réessayée (5 s, 10 s… 5 min), dite une seule fois. `take_error()` rend aussi le message d'un `load` qui a mal tourné. Contenu identique : aucune écriture |
+| **Arrêt de Windows** | Toute appli qui appelle `copper::ecouter(quitter)` est aussi prévenue de l'arrêt, du redémarrage et de la fermeture de session : la même fermeture est appelée, et Windows attend 4,5 s |
+| **Photos** (`images::decode`, `thumbnail`, `thumbnail_cached`, `Pool`) | Redressées selon l'EXIF (JPEG, PNG, WebP, TIFF, aperçu RAW). Largeur et hauteur sont celles de l'image redressée. Les miniatures déjà en cache sont refaites |
+| **Erreurs d'image** | En français : « fichier abîmé ou incomplet », etc., au lieu du texte anglais du décodeur |
+| **SVG** | Trop lourd : dessiné plus petit ; sinon abandonné après 10 s (« SVG trop lourd à dessiner ») |
+| **Recherche floue** | Deux lettres inversées = une faute (`chorme`, `discrod`). Au-delà de 100 signes, plus de lettres dispersées ni d'initiales : le mot, ou une faute de frappe |
+| `ui::Toasts` | Coupé par « … » à la place disponible, texte entier au survol (qui le retient). La durée part de la première image, pas de l'émission |
+| `ui::modal`, `Palette`, `help_window` | Centrées pour de bon (même marge à gauche et à droite), et dans la fenêtre même à 300 px de haut |
+| `GLOBAUX` | Ctrl+Alt+N (Tasks), Ctrl+Alt+PgPréc / PgSuiv / Début / D / V (Control), Ctrl+Alt+V (Clip) |
+| Lancements | `CREATE_NO_WINDOW` partout |
+
+### À faire dans chaque appli
+
+1. **Dire ce qui s'est passé à la lecture** (deux lignes, et l'enregistrement devient exact) :
+   ```rust
+   let (s, lecture) = socle::settings::lire::<Settings>("Files");      // ou lire_de(&chemin)
+   if let Some(m) = lecture.message() { toasts.error(m) }
+   ```
+   `Lecture` : `Absent`, `Lu`, `Partiel(noms)`, `Illisible(erreur)`, `Abime(copie)`. `lecture.sure()` est faux pour les deux derniers : c'est là qu'il faut proposer une sauvegarde ou bloquer la saisie. Avec `load`, au premier enregistrement après le démarrage, le socle ne distingue pas une valeur d'office d'un choix de l'utilisateur ; avec `lire`, si.
+2. **Relire** quand la fenêtre revient au premier plan : `if socle::settings::relire("Files", &mut self.s) { /* appliquer */ }`. Vrai seulement si le fichier a changé tout seul ; les changements non enregistrés de l'appli survivent. Rend aussi les vrais réglages après un `Illisible`. Coût sans changement : une lecture de date.
+3. Structures de réglages : `#[serde(default)]` partout, y compris sur les structures imbriquées et dans les listes. Sans lui, une valeur incomprise fait écarter tout l'élément (il reste dans le fichier). Les champs inconnus ne sont pas vus à travers `#[serde(flatten)]` ni dans une énumération étiquetée (`tag = "…"`).
+4. Contenu JSON qui n'est pas un fichier du socle (chiffré, par exemple) : `settings::comprendre::<T>(&octets)`, même tolérance. Une appli qui lit ses réglages elle-même (Lookout) gagne tout en passant par `lire_de` et `save_to`.
+5. **Arrêt de Windows** : vérifier que la fermeture donnée à `copper::ecouter` enregistre **et** remet en état, sans question, en moins de 4 s. `socle::arret::en_cours()` est vrai à ce moment : s'en servir pour ne pas refuser (« une copie est en cours ») ni demander. Autre fermeture que celle de Copper : `socle::arret::ecouter(f)` **avant** `copper::ecouter`.
+6. **SVG** : `images::texte_svg_ignore(&chemin)` dit si du texte manque à l'image ; ou activer la feature `img-svg-text`, et il est dessiné avec les polices de Windows (lues à la première image qui en a besoin).
+7. Décodage maison d'une photo (aperçu rapide de Viewer) : `images::redresser(img, images::orientation(&octets, &chemin))`, et échanger largeur et hauteur d'origine si l'orientation vaut 5 à 8.
+8. Fichiers jetables réécrits souvent (état partagé, cache) : `paths::write_jetable` au lieu de `write_atomic`, même garantie de fichier jamais à moitié écrit, sans attendre le disque.

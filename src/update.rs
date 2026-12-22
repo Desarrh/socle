@@ -38,7 +38,6 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const NO_WINDOW: u32 = 0x0800_0000;
 pub const RELAUNCH_FLAG: &str = "--apres-maj";
 /// Drapeau de l'ancienne version relancée après un retour arrière.
 pub const ROLLBACK_FLAG: &str = "--retour-maj";
@@ -129,15 +128,19 @@ const MAX_EXE: u64 = 500 * 1024 * 1024;
 /// courant ou le PATH), HTTPS obligatoire, redirections comprises.
 fn curl() -> Command {
     let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-    let mut c = Command::new(root.join("System32").join("curl.exe"));
+    let mut c = programme(&root.join("System32").join("curl.exe"));
     // (http : serveur simulé des tests, sur cette machine)
     let protocoles = if cfg!(test) { "=http,https" } else { "=https" };
     c.args(["--proto", protocoles, "--proto-redir", protocoles]);
+    c
+}
+
+/// Commande qui n'ouvre jamais de console.
+fn programme(exe: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new(exe);
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        c.creation_flags(NO_WINDOW);
-    }
+    std::os::windows::process::CommandExt::creation_flags(&mut c, crate::SANS_CONSOLE);
     c
 }
 
@@ -575,7 +578,7 @@ impl Installation {
                 let exe = std::env::current_exe().map_err(|e| Erreur::Remplacement(e.to_string()))?;
                 let ancien = installer(&exe, u.exe_name, &r, &telecharger, progres)?;
                 progres(Etape::Relance, 0.97);
-                relancer_ou_remettre(&exe, &ancien, Command::new(&exe).arg(RELAUNCH_FLAG), DELAI_SIGNAL)
+                relancer_ou_remettre(&exe, &ancien, programme(&exe).arg(RELAUNCH_FLAG), DELAI_SIGNAL)
             })
         });
         if let Err(e) = lance {
@@ -791,7 +794,7 @@ pub fn startup() -> Startup {
 }
 
 fn spawn_rollback(exe: &Path) -> Result<(), String> {
-    Command::new(exe).arg(ROLLBACK_FLAG).spawn().map(|_| ()).map_err(|e| e.to_string())
+    programme(exe).arg(ROLLBACK_FLAG).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 fn startup_at(exe: &Path, spawn: &dyn Fn(&Path) -> Result<(), String>) -> Startup {
@@ -888,7 +891,7 @@ pub fn rollback_on_panic() {
 /// Relance le nouvel exe avec `--apres-maj` (il attend ~0,8 s que l'ancien se ferme). Ne vérifie
 /// pas qu'il démarre : préférer [`Installation`].
 pub fn relaunch(exe: &Path) -> Result<(), String> {
-    Command::new(exe).arg(RELAUNCH_FLAG).spawn().map(|_| ()).map_err(|e| e.to_string())
+    programme(exe).arg(RELAUNCH_FLAG).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Nom de l'évènement par lequel le nouvel exe dit qu'il tourne.
@@ -1120,7 +1123,7 @@ mod tests {
             use std::os::windows::process::CommandExt;
             let cmd = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\cmd.exe");
             std::fs::copy(cmd, p).unwrap();
-            Tourne(Command::new(p).args(["/c", "set /p x="]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).creation_flags(NO_WINDOW).spawn().unwrap())
+            Tourne(Command::new(p).args(["/c", "set /p x="]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).creation_flags(crate::SANS_CONSOLE).spawn().unwrap())
         }
     }
     impl Drop for Tourne {
@@ -1132,7 +1135,7 @@ mod tests {
 
     fn muet(c: &mut Command) -> &mut Command {
         use std::os::windows::process::CommandExt;
-        c.creation_flags(NO_WINDOW).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+        c.creation_flags(crate::SANS_CONSOLE).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
     }
 
     /// Une release servie depuis un fichier local, avec la bonne empreinte.
@@ -1536,5 +1539,25 @@ mod tests {
         }
         // un nom de fichier qui sortirait de la version est ignoré
         assert_eq!(U074.empreinte(&format!("{}  ../x-windows-x64.zip\n", "a".repeat(64))), None);
+    }
+
+    /// Clip S4 : aucun lancement du socle ne peut ouvrir de console.
+    #[test]
+    fn jamais_de_console() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut dossiers = vec![src];
+        while let Some(d) = dossiers.pop() {
+            for f in std::fs::read_dir(d).unwrap().flatten().map(|e| e.path()) {
+                if f.is_dir() {
+                    dossiers.push(f);
+                } else if let Ok(t) = std::fs::read_to_string(&f) {
+                    let lignes: Vec<&str> = t.lines().collect();
+                    for (i, l) in lignes.iter().enumerate().filter(|(_, l)| l.contains(".spawn()") || l.contains(".output()") || l.contains("process::Command::new")) {
+                        let autour = lignes[i.saturating_sub(12)..(i + 4).min(lignes.len())].join("\n");
+                        assert!(["creation_flags", "programme(", "curl(", "std::thread::Builder", "commande: &mut Command", "commande.env("].iter().any(|x| autour.contains(x)), "{} ligne {} : {l}", f.display(), i + 1);
+                    }
+                }
+            }
+        }
     }
 }

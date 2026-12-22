@@ -8,12 +8,12 @@
 //! | PSD / PSB (image composite) | `psd.rs` (Rust, maison) | `images` |
 //! | Aperçu RAW (JPEG intégré : CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF, SRW…) | `raw.rs` (Rust, maison) | `images` |
 //! | OpenEXR | crate `exr` (Rust) | `img-exr` |
-//! | SVG / SVGZ | `resvg` (Rust) | `img-svg` |
+//! | SVG / SVGZ | `resvg` (Rust) | `img-svg` (texte : `img-svg-text`) |
 //! | JPEG XL | `jxl-oxide` (Rust) | `img-jxl` |
 //! | HEIC/HEIF, AVIF, JXR, DDS BC4–BC7, RAW complet, JPEG réduit au décodage | Windows (WIC) | `img-wic` |
 //!
 //! Deux API :
-//! - [`decode`] : image complète (affichage) ;
+//! - [`decode`] : image complète (affichage), redressée selon son orientation EXIF ;
 //! - [`thumbnail`] : **miniature rapide**, réduite le plus tôt possible (JPEG réduit par le
 //!   décodeur WIC au 1/2, 1/4, 1/8 ; PSD : une ligne sur k ; RAW : aperçu JPEG intégré ; SVG :
 //!   rendu direct à la bonne taille), puis ramenée à `max` px.
@@ -31,6 +31,7 @@ mod svg;
 pub mod wic;
 
 pub use image::RgbaImage;
+use image::metadata::Orientation;
 
 use crate::Cancel;
 use std::path::{Path, PathBuf};
@@ -198,7 +199,7 @@ fn load(path: &Path, max: u32, cancel: &Cancel) -> Result<RgbaImage, String> {
     // Détection sur les 512 premiers octets seulement.
     let mut head = Vec::with_capacity(512);
     (&mut f).take(512).read_to_end(&mut head).map_err(lire)?;
-    let fmt = detect(&head, path).ok_or_else(|| "format d'image inconnu".to_string())?;
+    let fmt = detect(&head, path).ok_or_else(|| crate::tr!("format d'image inconnu").to_string())?;
     if cancel.is_cancelled() {
         return Err(crate::tr!("annulé").into());
     }
@@ -214,15 +215,76 @@ fn load(path: &Path, max: u32, cancel: &Cancel) -> Result<RgbaImage, String> {
     if cancel.is_cancelled() {
         return Err(crate::tr!("annulé").into());
     }
-    let r = decode_format(fmt, &bytes, path, max, cancel);
+    let r = decode_format(fmt, &bytes, path, max, cancel).map(|i| orienter(i, orientation_de(fmt, &bytes)));
     // Repli sur Windows (codecs du Store : HEIF, AV1, RAW…) quand le décodeur Rust échoue.
     #[cfg(all(feature = "img-wic", windows))]
     if r.is_err() && !cancel.is_cancelled() && fmt != Format::Wic {
         if let Ok(i) = if max > 0 { wic::decode_scaled(path, max) } else { wic::decode(path) } {
-            return Ok(i);
+            // (le codec RAW de Windows redresse lui-même la photo)
+            return Ok(if fmt == Format::Raw { i } else { orienter(i, orientation_de(fmt, &bytes)) });
         }
     }
     r
+}
+
+/// Orientation EXIF d'une image (1 = droite … 8), d'après son contenu : comment l'appareil était
+/// tenu. [`decode`] et [`thumbnail`] l'appliquent déjà ; utile seulement à qui décode lui-même.
+pub fn orientation(bytes: &[u8], path: &Path) -> u8 {
+    detect(&bytes[..bytes.len().min(512)], path).map_or(1, |f| orientation_de(f, bytes).to_exif())
+}
+
+/// Tourne et retourne `img` selon une orientation EXIF (voir [`orientation`]).
+pub fn redresser(img: RgbaImage, exif: u8) -> RgbaImage {
+    orienter(img, Orientation::from_exif(exif).unwrap_or(Orientation::NoTransforms))
+}
+
+fn orienter(img: RgbaImage, o: Orientation) -> RgbaImage {
+    if o == Orientation::NoTransforms {
+        return img;
+    }
+    let mut d = image::DynamicImage::ImageRgba8(img);
+    d.apply_orientation(o);
+    d.into_rgba8()
+}
+
+fn orientation_de(fmt: Format, bytes: &[u8]) -> Orientation {
+    use image::{ImageDecoder, ImageFormat as F};
+    match fmt {
+        Format::Std(F::Jpeg) => orientation_jpeg(bytes),
+        Format::Std(f @ (F::Png | F::WebP | F::Tiff)) => image::ImageReader::with_format(std::io::Cursor::new(bytes), f).into_decoder().and_then(|mut d| d.orientation()).ok(),
+        // au début du fichier RAW, sinon (Fuji) dans l'aperçu JPEG
+        Format::Raw => raw::orientation(bytes).or_else(|| raw::preview(bytes, 0).and_then(orientation_jpeg)),
+        _ => None,
+    }
+    .unwrap_or(Orientation::NoTransforms)
+}
+
+/// Segment EXIF d'un JPEG, sans rien décoder ni recopier.
+fn orientation_jpeg(j: &[u8]) -> Option<Orientation> {
+    let mut i = 2;
+    while let Some(&[0xFF, m, a, b]) = j.get(i..i + 4) {
+        let fin = i + 2 + u16::from_be_bytes([a, b]) as usize;
+        if m == 0xFF {
+            i += 1;
+        } else if m == 0xDA || fin < i + 4 {
+            break;
+        } else if let (0xE1, Some(exif)) = (m, j.get(i + 4..fin).and_then(|s| s.strip_prefix(b"Exif\0\0"))) {
+            return Orientation::from_exif_chunk(exif);
+        } else {
+            i = fin;
+        }
+    }
+    None
+}
+
+/// Vrai si ce fichier est un SVG dont le texte ne sera pas dessiné (feature `img-svg-text`
+/// absente) : l'appli peut le dire au lieu de montrer une image incomplète.
+#[cfg(feature = "img-svg")]
+pub fn texte_svg_ignore(path: &Path) -> bool {
+    !cfg!(feature = "img-svg-text")
+        && matches!(ext(path).as_str(), "svg" | "svgz")
+        && std::fs::metadata(path).is_ok_and(|m| m.len() < 64 << 20)
+        && std::fs::read(path).is_ok_and(|b| svg::contient_texte(&b))
 }
 
 fn decode_format(fmt: Format, bytes: &[u8], path: &Path, max: u32, cancel: &Cancel) -> Result<RgbaImage, String> {
@@ -242,7 +304,7 @@ fn decode_format(fmt: Format, bytes: &[u8], path: &Path, max: u32, cancel: &Canc
         Format::Std(image::ImageFormat::Dds) => std_decode(bytes, image::ImageFormat::Dds).or_else(|e| dds::decode_uncompressed(bytes).ok_or(e)),
         Format::Std(f) => std_decode(bytes, f),
         Format::Psd => psd::decode(bytes, max),
-        Format::Raw => raw::preview(bytes, max).ok_or_else(|| "aperçu RAW introuvable".to_string()).and_then(|j| {
+        Format::Raw => raw::preview(bytes, max).ok_or_else(|| crate::tr!("aperçu RAW introuvable").to_string()).and_then(|j| {
             if cancel.is_cancelled() {
                 return Err(crate::tr!("annulé").into());
             }
@@ -259,7 +321,7 @@ fn decode_format(fmt: Format, bytes: &[u8], path: &Path, max: u32, cancel: &Canc
         Format::Svg => {
             #[cfg(feature = "img-svg")]
             {
-                svg::render(bytes, max)
+                svg::render(bytes, max, cancel)
             }
             #[cfg(not(feature = "img-svg"))]
             Err(unsupported("SVG", "img-svg"))
@@ -273,7 +335,7 @@ fn decode_format(fmt: Format, bytes: &[u8], path: &Path, max: u32, cancel: &Canc
                 if w as u64 * h as u64 > MAX_PIXELS {
                     return Err(crate::tr!("JPEG XL trop grand ({w} × {h})", w = w, h = h));
                 }
-                let img = image::DynamicImage::from_decoder(d).map_err(|e| format!("JPEG XL : {e}"))?;
+                let img = image::DynamicImage::from_decoder(d).map_err(erreur)?;
                 Ok(to_rgba8(img))
             }
             #[cfg(not(feature = "img-jxl"))]
@@ -291,8 +353,17 @@ fn decode_format(fmt: Format, bytes: &[u8], path: &Path, max: u32, cancel: &Canc
 }
 
 fn std_decode(bytes: &[u8], f: image::ImageFormat) -> Result<RgbaImage, String> {
-    let img = image::load_from_memory_with_format(bytes, f).map_err(|e| e.to_string())?;
-    Ok(to_rgba8(img))
+    image::load_from_memory_with_format(bytes, f).map(to_rgba8).map_err(erreur)
+}
+
+/// L'erreur du décodeur (en anglais, technique) dite simplement.
+fn erreur(e: image::ImageError) -> String {
+    use image::ImageError as E;
+    match e {
+        E::Unsupported(_) => crate::tr!("variante de ce format non prise en charge").into(),
+        E::Limits(_) => crate::tr!("image trop grande pour la mémoire").into(),
+        _ => crate::tr!("fichier abîmé ou incomplet").into(),
+    }
 }
 
 /// Conversion en RGBA 8 bits. Les images flottantes (HDR, EXR) sont tonifiées (Reinhard + gamma
@@ -346,6 +417,8 @@ impl DiskCache {
         eat(&t.to_le_bytes());
         eat(&m.len().to_le_bytes());
         eat(&max.to_le_bytes());
+        // version du dessin : 1 = photos redressées (EXIF), les miniatures d'avant ne servent plus
+        eat(&[1]);
         Some(format!("{h:016x}.qoi"))
     }
 
@@ -360,7 +433,7 @@ impl DiskCache {
     pub fn put(&self, path: &Path, max: u32, img: &RgbaImage) {
         let Some(k) = Self::key(path, max) else { return };
         if let Ok(data) = qoi::encode_to_vec(img.as_raw(), img.width(), img.height()) {
-            let _ = crate::paths::write_atomic(&self.dir.join(k), &data);
+            let _ = crate::paths::write_jetable(&self.dir.join(k), &data);
         }
     }
 

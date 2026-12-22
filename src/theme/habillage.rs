@@ -1820,7 +1820,7 @@ mod tests {
         assert_eq!(h.palette().bg, super::super::hex(0x111317), "gris neutres");
         assert_eq!(h.executer(&ctx, "apparence.theme.clair"), Some(Retour::Fait));
         assert!(!h.sombre() && h.modifie());
-        let _ = ctx.run_ui(Default::default(), |ui| h.debut(ui.ctx()));
+        let _ = crate::image_d_essai(&ctx, Default::default(), |ui| h.debut(ui.ctx()));
         assert!(!h.sombre(), "le choix tient d'une image à l'autre");
         let m = Habillage::new(&ctx, super::super::identite::MEMOIRE, Apparence { theme: Some(ModeTheme::Sombre), ..Apparence::default() }, false);
         assert!(m.sombre());

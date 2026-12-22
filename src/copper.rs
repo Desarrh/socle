@@ -7,7 +7,9 @@
 //! - `<exe>.verrou` : ouvert sans partage par celui, appli ou Copper, qui remplace l'exe ;
 //! - `<exe>.reprise` (facultatif) : arguments avec lesquels relancer l'appli.
 
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, WaitForSingleObject};
 
@@ -27,12 +29,18 @@ pub fn a_cote(exe: &Path, suffixe: &str) -> PathBuf {
 /// enregistre ce qui doit l'être et se termine en moins de 15 s, sans question. Si elle a un
 /// travail non enregistré, elle ne fait rien : Copper reporte sa mise à jour.
 /// Sans cet appel, Copper ne ferme jamais l'appli : la nouvelle version sert à l'ouverture suivante.
+///
+/// Appelée aussi quand Windows s'arrête (voir [`crate::arret`]), sauf si l'appli a déjà donné une
+/// autre fermeture à [`crate::arret::ecouter`].
 pub fn ecouter(quitter: impl Fn() + Send + 'static) {
+    let quitter = Arc::new(Mutex::new(quitter));
+    let q = quitter.clone();
+    crate::arret::ecouter(move || q.lock().unwrap_or_else(|e| e.into_inner())());
     let h = unsafe { CreateEventW(std::ptr::null(), 0, 0, large(&format!(r"Local\Copper.Quitter.{}", std::process::id())).as_ptr()) } as isize;
     if h != 0 {
         std::thread::spawn(move || {
             while unsafe { WaitForSingleObject(h as HANDLE, INFINITE) } == 0 {
-                quitter();
+                quitter.lock().unwrap_or_else(|e| e.into_inner())();
             }
         });
     }
@@ -87,7 +95,7 @@ fn sous(exe: &Path, dossier: &Path) -> bool {
 
 /// Le bouton « Tout mettre à jour ». `langue` : `"fr"` ou `"en"`.
 pub fn tout_mettre_a_jour(copper: &Path, langue: &str) -> std::io::Result<()> {
-    std::process::Command::new(copper).args(["--update-all", "--lang", langue]).spawn().map(|_| ())
+    std::process::Command::new(copper).args(["--update-all", "--lang", langue]).creation_flags(crate::SANS_CONSOLE).spawn().map(|_| ())
 }
 
 #[cfg(test)]

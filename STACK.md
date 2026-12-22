@@ -59,9 +59,10 @@ La colonne « Dépendances » ne liste que ce que la feature ajoute elle-même.
 | `habillage` | fond d'image, verre, accent tiré de l'image, identité des applis, onglet Apparence (active `ui`, `images`) | serde, windows-sys |
 | `images` | décodage, miniatures, cache disque, pool | image, qoi, memchr |
 | `img-exr` / `img-svg` / `img-jxl` / `img-wic` | formats lourds, optionnels | exr / resvg / jxl-oxide / windows |
-| `settings` | réglages JSON | serde, serde_json |
+| `img-svg-text` | texte des SVG, dessiné avec les polices de Windows (active `img-svg`) | resvg (fontdb, harfrust) |
+| `settings` | réglages JSON | serde, serde_json, serde_ignored |
 | `crash` | `crash.log` | — |
-| `instance` | instance unique (Windows) | windows-sys |
+| `instance` | instance unique, arrêt de Windows (`arret`) | windows-sys |
 | `update` | mise à jour par GitHub Releases | serde_json, zip, sha2 |
 | `testmode` | mode test (Windows) : fenêtre invisible sans focus, capture, focus egui forcé, priorité basse | windows-sys, egui |
 | `full` | tout (démo, tests) | — |
@@ -154,18 +155,19 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 | `src/autocomplete.rs` | `History` (fréquence + récence, sérialisable), `Autocomplete` (`suggest`, `complete` pour Tab, `generation`) |
 | `src/ui/mod.rs` | `trunc`, `paint_text_left`, `paint_text_right`, `ago`, `highlighted`, `section_header`, `Toasts`, `segmented`, `modal`, `search_field`, `autocomplete_field` |
 | `src/ui/palette.rs` | `Command`, `Palette` (Ctrl+K, `open_with`, `query`), `help_window` (F1) |
-| `src/images/mod.rs` | `detect`, `decode`, `thumbnail`, `fit`, `extensions`, `is_supported`, `MAX_FILE`, `MAX_PIXELS`, `DiskCache`, `thumbnail_cached`, `Pool`, `to_color_image` |
+| `src/images/mod.rs` | `detect`, `decode`, `thumbnail`, `fit`, `extensions`, `is_supported`, `MAX_FILE`, `MAX_PIXELS`, `DiskCache`, `thumbnail_cached`, `Pool`, `to_color_image`, `orientation`, `redresser`, `texte_svg_ignore` |
 | `src/images/dds.rs` | DDS non compressés (masques de bits, DX10 8 bits par canal) ; BC1–BC3 passent par `image` |
 | `src/images/psd.rs` | image composite PSD/PSB (RLE ou brut, 8/16/32 bits, RVB/gris/CMJN/indexé) |
 | `src/images/raw.rs` | JPEG d'aperçu des RAW |
 | `src/images/svg.rs` | resvg |
 | `src/images/wic.rs` | WIC : décodage complet et réduit au décodage |
 | `src/images/tests.rs` | tests des formats, du cache et du pool (fichiers générés dans `%TEMP%`) |
-| `src/paths.rs` | `config_dir`, `cache_dir`, `write_atomic` (toujours compilé) |
+| `src/paths.rs` | `config_dir`, `cache_dir`, `write_atomic`, `write_jetable` (sans attendre le disque), toujours compilé |
 | `src/i18n.rs`, `lang/en.txt` | traduction (toujours compilé) : `tr!`, `init`, `set`, `current`, `languages`, `system`, `keys`, `check`, `missing`, `commands` et `setting` (avec `ui`), `run_command`, textes communs `txt::*` ; table anglaise du socle |
-| `src/settings.rs` | `load`, `save`, `load_from`, `save_to`, `Saver` (`new`, `debounced`, `touch`, `tick`, `flush`, `take_error`) |
+| `src/settings.rs` | `lire`, `lire_de` → `Lecture`, `relire`, `relire_de`, `comprendre`, `load`, `save`, `load_from`, `save_to`, `Saver` (`new`, `debounced`, `touch`, `tick`, `flush`, `take_error`) |
 | `src/crash.rs` | `install`, `pending`, `pending_toast` (message traduit), `log_path` |
 | `src/instance.rs` | `start` → `Start::{Primary, Forwarded, Alone}`, `Instance::listen` |
+| `src/arret.rs` | (`instance` ou `update`) `ecouter`, `en_cours` : arrêt, redémarrage, fermeture de session |
 | `src/update.rs` | `Updater` (`check`, `parse`, `install`), `Release`, `due`, `is_after_update`, `cleanup_old`, `relaunch`, essai et retour arrière : `startup` → `Startup::{Normal, Trial, RolledBack}`, `confirm_started`, `rollback_on_panic` |
 | `src/ui/maj.rs` | (`ui` + `update`) `MiseAJour` : recherche quotidienne, `bloc`, `pastille`, `bandeau` |
 | `src/copper.rs` | (`update`) contrat « Tout mettre à jour » de Copper, côté appli |
@@ -192,6 +194,8 @@ Comme dans les apps, les composants **renvoient** ce qui s'est passé : l'id de 
 - **Recherche** : synchrone, sur le thread qui l'appelle. Au-delà de 40 000 entrées, elle se répartit sur les cœurs (au plus 8, `std::thread::scope`).
 - **`images::Pool`** : N threads et une file LIFO (ce qui est à l'écran passe d'abord). Les demandes identiques sont dédoublonnées, et un seul décodage d'image complète tourne à la fois. `cancel_pending` vide la file et annule les décodages en cours. Le rappel `wake` est fourni par l'app (typiquement `ctx.request_repaint()`) et appelé depuis le thread de décodage à chaque résultat.
 - **`instance`** : un thread attend le prochain client sur le tube nommé, sans consommer de CPU (attente asynchrone).
+- **`arret`** : un thread et une fenêtre cachée, qui ne reçoit rien d'autre que les messages d'arrêt de Windows.
+- **SVG** : dessiné sur un thread à part, abandonné après 10 s (2 abandons vivants au plus).
 - **`settings::Saver`** : écrit sur un thread ponctuel ; `flush` attend la fin de l'écriture. En mode `debounced`, l'écriture a lieu après un silence (par exemple 300 ms), et au plus tard après un délai maximal (par exemple 2 s).
 
 ## 4. Direction artistique

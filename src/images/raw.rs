@@ -28,6 +28,20 @@ pub fn preview(bytes: &[u8], max: u32) -> Option<&[u8]> {
     Some(&bytes[pos..])
 }
 
+/// Orientation au début du fichier RAW : presque tous sont des TIFF (CR2, NEF, ARW, DNG, PEF), ou
+/// presque (ORF, RW2 : autre signature) ; CR3 la garde dans son bloc `CMT1`.
+pub fn orientation(bytes: &[u8]) -> Option<image::metadata::Orientation> {
+    let debut = &bytes[..bytes.len().min(1 << 16)];
+    let tiff = memchr::memmem::find(debut, b"CMT1").map_or(debut, |i| &debut[i + 4..]);
+    let mut t = tiff.to_vec();
+    match t.get(..2)? {
+        b"II" => t.get_mut(2..4)?.copy_from_slice(&[42, 0]),
+        b"MM" => t.get_mut(2..4)?.copy_from_slice(&[0, 42]),
+        _ => return None,
+    }
+    image::metadata::Orientation::from_exif_chunk(&t)
+}
+
 /// Dimensions lues dans le segment SOF d'un JPEG (sans le décoder).
 fn sof_size(j: &[u8]) -> Option<(u32, u32)> {
     let mut i = 2;

@@ -105,7 +105,7 @@ const fn g(touches: &'static str, appli: &'static str, action: &'static str) -> 
     Global { touches, appli, action }
 }
 
-/// Raccourcis globaux de l'écosystème (relevés dans le code des applis le 12/12/2026), plus
+/// Raccourcis globaux de l'écosystème (relevés dans le code des applis le 23/12/2026), plus
 /// ceux que le socle réserve dans toutes les fenêtres. À tenir à jour avec les notes communes.
 pub const GLOBAUX: &[Global] = &[
     g("Alt+Espace", "Launcher", "Barre de recherche"),
@@ -113,6 +113,7 @@ pub const GLOBAUX: &[Global] = &[
     g("Alt+V", "Clip", "Historique"),
     g("Ctrl+Maj+V", "Clip", "Secours de l'historique"),
     g("Ctrl+Maj+S", "Clip", "Capture"),
+    g("Ctrl+Alt+V", "Clip", "File de collage : coller le suivant"),
     g("Ctrl+Alt+C", "Control", "Panneau"),
     g("Ctrl+Alt+Fin", "Control", "Écran suivant"),
     g("Ctrl+Alt+↑", "Control", "Luminosité +"),
@@ -125,8 +126,14 @@ pub const GLOBAUX: &[Global] = &[
     g("Ctrl+Alt+G", "Control", "Mode jeu"),
     g("Ctrl+Alt+L", "Control", "LED"),
     g("Ctrl+Alt+I", "Control", "Mode IA"),
+    g("Ctrl+Alt+PgPréc", "Control", "Appli active : volume +"),
+    g("Ctrl+Alt+PgSuiv", "Control", "Appli active : volume −"),
+    g("Ctrl+Alt+Début", "Control", "Appli active : son"),
+    g("Ctrl+Alt+D", "Control", "HDR"),
+    g("Ctrl+Alt+V", "Control", "Entrée vidéo"),
     g("Ctrl+Alt+T", "Tasks", "Widget : montrer / masquer"),
     g("Ctrl+Alt+W", "Tasks", "Widget : cliquable"),
+    g("Ctrl+Alt+N", "Tasks", "Saisie rapide"),
     g("Win+Alt+Espace", "Tube", "Lecture / pause"),
     g("Win+Alt+←", "Tube", "−10 s"),
     g("Win+Alt+→", "Tube", "+10 s"),
@@ -353,6 +360,17 @@ mod tests {
         // Maj ou Shift, ordre des modificateurs : même raccourci
         assert!(conflit_global("Files", &Raccourci::new(Modifiers::SHIFT | Modifiers::CTRL, Key::V)).is_some_and(|g| g.appli == "Clip"));
         assert!(decrire(&Conflit::Liste(2), &liste).contains("Coffre"));
+    }
+
+    /// Tasks S4 : les raccourcis ajoutés depuis sont signalés aux autres applis.
+    #[test]
+    fn raccourcis_recents_connus() {
+        for (t, appli) in [("Ctrl+Alt+N", "Tasks"), ("Ctrl+Alt+PgPréc", "Control"), ("Ctrl+Alt+PgSuiv", "Control"), ("Ctrl+Alt+Début", "Control"), ("Ctrl+Alt+D", "Control")] {
+            assert_eq!(conflit_global("Files", &Raccourci::lire(t).unwrap()).map(|g| g.appli), Some(appli), "{t}");
+        }
+        // pris par Clip et par Control : chacun voit l'autre
+        let v = Raccourci::lire("Ctrl+Alt+V").unwrap();
+        assert_eq!((conflit_global("Clip", &v).map(|g| g.appli), conflit_global("Control", &v).map(|g| g.appli)), (Some("Control"), Some("Clip")));
     }
 
     #[test]

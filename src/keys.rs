@@ -97,7 +97,7 @@ mod tests {
         let ev = Event::Key { key: Key::Quote, physical_key: Some(Key::Num4), pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
         let input = egui::RawInput { events: vec![ev], ..Default::default() };
         let mut got = None;
-        let _ = ctx.run_ui(input, |ui| got = consume_ctrl_digit(ui.ctx()));
+        let _ = crate::image_d_essai(&ctx, input, |ui| got = consume_ctrl_digit(ui.ctx()));
         assert_eq!(got, Some(4));
     }
 }

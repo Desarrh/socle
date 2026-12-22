@@ -489,7 +489,7 @@ fn lire_qoi(f: &Path) -> Option<(u32, u32, Vec<u32>)> {
 
 fn ecrire_qoi(f: &Path, w: u32, h: u32, px: &[u32]) -> bool {
     let rgb: Vec<u8> = px.iter().flat_map(|&p| [(p >> 16) as u8, (p >> 8) as u8, p as u8]).collect();
-    qoi::encode_to_vec(&rgb, w, h).is_ok_and(|d| crate::paths::write_atomic(f, &d).is_ok())
+    qoi::encode_to_vec(&rgb, w, h).is_ok_and(|d| crate::paths::write_jetable(f, &d).is_ok())
 }
 
 /// Lit des calques en cache (`<clé>.b.qoi` pour la base, `<clé>.v.qoi` pour le verre).

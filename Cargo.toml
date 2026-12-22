@@ -1,6 +1,6 @@
 [package]
 name = "socle"
-version = "0.7.5"
+version = "0.8.0"
 edition = "2024"
 description = "Socle commun des applis egui de Desarrh : thème, icônes, composants, recherche floue, palette Ctrl+K, images, utilitaires"
 license = "GPL-3.0-or-later"
@@ -21,22 +21,24 @@ fuzzy = ["dep:memchr"]                               # recherche floue + autocom
 images = ["dep:image", "dep:qoi", "dep:memchr"]                    # PNG, JPEG, GIF, WebP, BMP, ICO, TIFF, TGA, DDS (BC1-3), HDR, QOI, PSD, aperçu RAW + miniatures + cache
 img-exr = ["images", "image/exr"]                    # OpenEXR (crate exr, +700 Ko mesurés)
 img-svg = ["images", "dep:resvg"]                    # SVG (resvg, +1 115 Ko mesurés)
+img-svg-text = ["img-svg", "resvg/text", "resvg/system-fonts", "resvg/memmap-fonts"] # texte des SVG, polices de Windows
 img-jxl = ["images", "dep:jxl-oxide"]                # JPEG XL en Rust pur (+2 256 Ko mesurés)
 img-wic = ["images", "dep:windows"]                  # Windows (WIC) : HEIC, AVIF, JXR, DDS BC7, RAW complet, JPEG réduit au décodage
 # --- utilitaires ---
-settings = ["dep:serde", "dep:serde_json"]           # %APPDATA%\<App>\settings.json, écriture atomique
+settings = ["dep:serde", "dep:serde_json", "dep:serde_ignored"]           # %APPDATA%\<App>\settings.json, écriture atomique
 crash = []                                           # crash.log + signalement au lancement suivant
 testmode = ["dep:egui", "dep:windows-sys", "windows-sys/Win32_Graphics_Gdi", "windows-sys/Win32_Storage_Xps"]  # règle n° 0 : fenêtre invisible (opacité 0), sans focus, capture PrintWindow
-instance = ["dep:windows-sys"]                       # instance unique (mutex + tube nommé)
-update = ["dep:serde", "dep:serde_json", "dep:zip", "dep:sha2", "dep:windows-sys", "windows-sys/Win32_System_Registry"]               # mise à jour GitHub Releases (curl.exe)
+instance = ["dep:windows-sys", "windows-sys/Win32_Graphics_Gdi"]                       # instance unique (mutex + tube nommé)
+update = ["dep:serde", "dep:serde_json", "dep:zip", "dep:sha2", "dep:windows-sys", "windows-sys/Win32_System_Registry", "windows-sys/Win32_Graphics_Gdi"]               # mise à jour GitHub Releases (curl.exe)
 # tout, pour la démo et les tests
-full = ["ui", "habillage", "images", "img-exr", "img-svg", "img-jxl", "img-wic", "settings", "crash", "instance", "update", "testmode"]
+full = ["ui", "habillage", "images", "img-exr", "img-svg", "img-svg-text", "img-jxl", "img-wic", "settings", "crash", "instance", "update", "testmode"]
 
 [dependencies]
 egui = { version = "0.37.0", optional = true }    # sans default_fonts : les polices viennent de Windows (comme les apps)
 memchr = { version = "2.8.3", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
+serde_ignored = { version = "0.1", optional = true }
 image = { version = "0.25.10", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "dds", "hdr", "qoi"] }
 qoi = { version = "0.4.1", optional = true }
 resvg = { version = "0.50", optional = true, default-features = false, features = ["svgz"] }

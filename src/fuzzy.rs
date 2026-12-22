@@ -1,7 +1,8 @@
 //! Recherche floue (QoL T4) : tolère les **accents**, la **casse**, les **initiales**
 //! (`ec` → « Explorateur Cache », `ul` → `UltimateLauncher`), les **lettres sautées**
 //! (`explr` → « explorateur ») et les **fautes de frappe** (`exploarteur` : 1 faute dès 5
-//! lettres, 2 dès 9).
+//! lettres, 2 dès 9 ; deux lettres inversées comptent pour une). Dans un texte de plus de 100
+//! signes, seuls comptent le mot exact et les fautes de frappe.
 //!
 //! Objectif : < 5 ms pour 100 000 entrées (voir `benches/perf.rs`). Comment :
 //! - les entrées sont **repliées une seule fois** (minuscules, sans accents) dans un seul tampon
@@ -318,6 +319,9 @@ impl Query {
     }
 }
 
+/// Au-delà (octets repliés), un texte n'est plus un nom : ni initiales ni lettres sautées.
+const NOM_MAX: usize = 100;
+
 struct Part {
     needle: Vec<u8>,
     finder: memmem::Finder<'static>,
@@ -367,8 +371,9 @@ impl Part {
                 };
                 return Some((kind, base - (pos as i32).min(200) - len.min(300) / 3));
             }
-            // 2. Sous-séquence : initiales et lettres sautées.
-            if let Some((initials, s)) = subsequence(&self.needle, hay, words) {
+            // 2. Sous-séquence : initiales et lettres sautées. Bon pour un nom ; dans un paragraphe,
+            // les lettres de n'importe quel mot se trouvent dans l'ordre quelque part.
+            if hay.len() <= NOM_MAX && let Some((initials, s)) = subsequence(&self.needle, hay, words) {
                 let kind = if initials { Kind::Initials } else { Kind::Subsequence };
                 let base = if initials { 1500 } else { 900 };
                 return Some((kind, base + s - len.min(300) / 4));
@@ -376,7 +381,7 @@ impl Part {
         }
         // 3. Fautes de frappe (distance d'édition sur la meilleure sous-chaîne).
         if self.k > 0 && n <= 64 && self.bag_n >= 3 {
-            let d = myers(&self.peq, n, hay, self.k);
+            let d = myers(&self.peq, n, hay);
             if d <= self.k {
                 return Some((Kind::Typo, 500 - d as i32 * 150 - len.min(300) / 4));
             }
@@ -446,30 +451,33 @@ fn initials(needle: &[u8], hay: &[u8], words: u64, j: usize, pos: usize, cont: b
 }
 
 /// Distance d'édition minimale entre `needle` (≤ 64 octets) et une sous-chaîne quelconque de
-/// `hay` : algorithme bit-parallèle de Myers (1999), une passe, quelques opérations par octet.
-/// S'arrête dès que la distance tombe à 0.
+/// `hay` : algorithme bit-parallèle de Myers dans la forme de Hyyrö (2003), où deux lettres
+/// voisines inversées comptent pour **une** faute (`chorme` → chrome). Une passe, quelques
+/// opérations par octet ; s'arrête dès que la distance tombe à 0.
 #[inline]
-fn myers(peq: &[u64; 256], m: usize, hay: &[u8], _k: u32) -> u32 {
+fn myers(peq: &[u64; 256], m: usize, hay: &[u8]) -> u32 {
     let mask_last = 1u64 << (m - 1);
-    let mut pv: u64 = if m == 64 { !0 } else { (1u64 << m) - 1 };
-    let mut mv: u64 = 0;
+    let mut vp: u64 = if m == 64 { !0 } else { (1u64 << m) - 1 };
+    let mut vn: u64 = 0;
+    // colonne d'avant : diagonales sans coût, et positions de sa lettre
+    let (mut d0, mut avant) = (0u64, 0u64);
     let mut score = m as u32;
     let mut best = score;
     for &c in hay {
-        let eq = peq[c as usize];
-        let xv = eq | mv;
-        let xh = ((eq & pv).wrapping_add(pv) ^ pv) | eq;
-        let mut ph = mv | !(xh | pv);
-        let mut mh = pv & xh;
-        if ph & mask_last != 0 {
+        let pm = peq[c as usize];
+        let inversion = ((!d0 & pm) << 1) & avant;
+        d0 = (((pm & vp).wrapping_add(vp)) ^ vp) | pm | vn | inversion;
+        let hp = vn | !(d0 | vp);
+        let hn = d0 & vp;
+        if hp & mask_last != 0 {
             score += 1;
-        } else if mh & mask_last != 0 {
+        } else if hn & mask_last != 0 {
             score -= 1;
         }
-        ph <<= 1;
-        mh <<= 1;
-        pv = mh | !(xv | ph);
-        mv = ph & xv;
+        let hp = hp << 1;
+        vp = (hn << 1) | !(d0 | hp);
+        vn = hp & d0;
+        avant = pm;
         if score < best {
             best = score;
             if best == 0 {
@@ -524,7 +532,7 @@ fn highlight_one(text: &str, query: &str) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
     if let Some(pos) = memmem::find(&folded, nb) {
         out.extend(owner[pos..pos + nb.len()].iter().copied());
-    } else {
+    } else if folded.len() <= NOM_MAX {
         // initiales, puis glouton
         let mut j = 0;
         let mut picked = Vec::new();
@@ -605,9 +613,77 @@ mod tests {
     #[test]
     fn myers_distance() {
         let q = Part::new("bonjour");
-        assert_eq!(myers(&q.peq, 7, b"xx bonjour xx", 1), 0);
-        assert_eq!(myers(&q.peq, 7, b"bonjuor", 2), 2);
-        assert_eq!(myers(&q.peq, 7, b"bonour", 1), 1);
+        assert_eq!(myers(&q.peq, 7, b"xx bonjour xx"), 0);
+        assert_eq!(myers(&q.peq, 7, b"bonjuor"), 1, "inversion");
+        assert_eq!(myers(&q.peq, 7, b"bonour"), 1);
+        assert_eq!(myers(&q.peq, 7, b"bnojuor"), 2);
+    }
+
+    /// La version bit-parallèle donne la même distance que la définition, écrite lettre à lettre.
+    #[test]
+    fn myers_comme_la_definition() {
+        let mut g = 7u64;
+        let mut hasard = |n: u64| {
+            g = g.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (g >> 33) % n
+        };
+        for _ in 0..20_000 {
+            let (na, nt) = (1 + hasard(9), hasard(14));
+            let mut mot = |n: u64| (0..n).map(|_| b'a' + hasard(3) as u8).collect::<Vec<u8>>();
+            let (a, t) = (mot(na), mot(nt));
+            // d[i][j] : a[..i] contre une sous-chaîne qui finit en j
+            let mut d = vec![vec![0u32; t.len() + 1]; a.len() + 1];
+            for i in 1..=a.len() {
+                d[i][0] = i as u32;
+                for j in 1..=t.len() {
+                    let mut x = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + (a[i - 1] != t[j - 1]) as u32);
+                    if i > 1 && j > 1 && a[i - 1] == t[j - 2] && a[i - 2] == t[j - 1] {
+                        x = x.min(d[i - 2][j - 2] + 1);
+                    }
+                    d[i][j] = x;
+                }
+            }
+            let attendu = *d[a.len()].iter().min().unwrap();
+            let q = Part::new(std::str::from_utf8(&a).unwrap());
+            assert_eq!(myers(&q.peq, a.len(), &t), attendu, "{:?} dans {:?}", String::from_utf8_lossy(&a), String::from_utf8_lossy(&t));
+        }
+    }
+
+    /// Launcher S1 : les inversions relevées pendant l'audit.
+    #[test]
+    fn lettres_inversees() {
+        for (nom, tape) in [("Google Chrome", "chorme"), ("Discord", "discrod"), ("Mozilla Firefox", "fierfox"), ("Spotify", "sptoify"), ("Explorateur", "exploraetur")] {
+            assert_eq!(kind(nom, tape), Some(Kind::Typo), "{tape}");
+        }
+        assert_eq!(kind("Discord", "discdro"), None, "deux fautes sur un mot court");
+    }
+
+    /// Clip S1 : « facture » ne sort plus un paragraphe qui ne le contient pas, mais une faute de
+    /// frappe y reste tolérée.
+    #[test]
+    fn texte_long_sans_correspondance_dispersee() {
+        let mots = "le la un une des pour avec dans sur par nous vous faire aller être avoir petit grand maison travail réunion projet demain semaine".split(' ').collect::<Vec<_>>();
+        let mut g = 3usize;
+        let textes: Vec<String> = (0..1000)
+            .map(|_| {
+                (0..40)
+                    .map(|_| {
+                        g = g.wrapping_mul(1103515245).wrapping_add(12345) % (1 << 31);
+                        mots[(g >> 8) % mots.len()]
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        let ix = Index::from_iter(&textes);
+        for q in ["facture", "recette", "fmtr"] {
+            assert_eq!(ix.search(q, 1000).len(), 0, "{q}");
+            assert!(highlight(&textes[0], q).is_empty());
+        }
+        let vrai = format!("{} facture {}", textes[0], textes[1]);
+        assert_eq!(kind(&vrai, "facture"), Some(Kind::Substring));
+        assert_eq!(kind(&vrai, "factrue"), Some(Kind::Typo));
+        assert_eq!(kind(&vrai, "facure"), Some(Kind::Typo));
     }
 
     #[test]

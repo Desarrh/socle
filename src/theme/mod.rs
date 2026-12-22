@@ -365,7 +365,7 @@ mod tests {
         // rendu avec la famille bold sans gras installé : ne panique pas
         let ctx = egui::Context::default();
         install_fonts(&ctx);
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let _ = crate::image_d_essai(&ctx, Default::default(), |ui| {
             ui.label(egui::RichText::new("Titre").family(bold()));
         });
     }

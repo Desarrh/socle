@@ -144,9 +144,38 @@ fn memes_octets(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<boo
     }
 }
 
+/// Fichiers qui existent mais n'ont pas pu être lus ([`crate::settings`]) : rien ne les remplace.
+static NON_LUS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(feature = "settings")]
+pub(crate) fn proteger(path: &std::path::Path, oui: bool) {
+    let mut v = NON_LUS.lock().unwrap_or_else(|e| e.into_inner());
+    v.retain(|p| p != path);
+    if oui {
+        v.push(path.to_path_buf());
+    }
+}
+
 /// Écriture atomique : `<fichier>.<pid>.<n>.tmp` puis renommage (un fichier n'est jamais à moitié écrit,
 /// même si l'app plante pendant l'écriture). Crée le dossier parent au besoin.
+///
+/// Refusée si le fichier existe et que [`crate::settings`] n'a pas pu le lire : on écraserait des
+/// données jamais vues.
 pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    if NON_LUS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|p| p == path) && path.exists() {
+        return Err(crate::tr!("{f} n'a pas pu être lu : rien n'est écrit par-dessus", f = path.display()));
+    }
+    ecrire(path, bytes, true)
+}
+
+/// [`write_atomic`] sans attendre que le disque ait tout reçu : 5 à 10 fois plus rapide, mais le
+/// contenu peut manquer après une coupure de courant. Pour ce qui se refait tout seul (état
+/// partagé, cache, miniature), jamais pour les données de l'utilisateur.
+pub fn write_jetable(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    ecrire(path, bytes, false)
+}
+
+fn ecrire(path: &std::path::Path, bytes: &[u8], sur_le_disque: bool) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| crate::tr!("dossier {d} : {e}", d = dir.display(), e = e))?;
     }
@@ -163,7 +192,9 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> 
         let mut f = std::fs::File::create(&tmp).map_err(ecrire)?;
         f.write_all(bytes).map_err(ecrire)?;
         // données sur le disque avant le renommage : tient aussi face à une coupure de courant
-        f.sync_all().map_err(ecrire)?;
+        if sur_le_disque {
+            f.sync_all().map_err(ecrire)?;
+        }
     }
     // refus passager : autre remplacement au même instant, ou antivirus qui lit le fichier
     let fin = std::time::Instant::now() + std::time::Duration::from_millis(500);
@@ -221,5 +252,25 @@ mod tests {
             assert_eq!(std::fs::read(roaming.join("Nouveau").join("base.db")).unwrap(), b"donnees");
         }
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Control S4 : même résultat que `write_atomic`, sans attendre le disque.
+    #[test]
+    fn ecriture_jetable() {
+        let d = std::env::temp_dir().join(format!("socle-jetable-{}", std::process::id()));
+        let p = d.join("sous").join("etat.json");
+        for i in 0..20 {
+            write_jetable(&p, format!("{i}").as_bytes()).unwrap();
+        }
+        assert_eq!(std::fs::read(&p).unwrap(), b"19");
+        assert_eq!(std::fs::read_dir(p.parent().unwrap()).unwrap().count(), 1, "aucun .tmp laissé");
+        // le gain, à titre indicatif : le verdict dépend du disque
+        let mesure = |f: &dyn Fn(&std::path::Path, &[u8]) -> Result<(), String>| {
+            let t = std::time::Instant::now();
+            (0..30).for_each(|_| f(&p, b"{}").unwrap());
+            t.elapsed() / 30
+        };
+        println!("write_atomic {:?}, write_jetable {:?}", mesure(&write_atomic), mesure(&write_jetable));
+        let _ = std::fs::remove_dir_all(d);
     }
 }

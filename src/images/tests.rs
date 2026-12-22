@@ -175,3 +175,79 @@ fn dds_non_compresse() {
     std::fs::write(&p, testdata::dds_bgra(&rgba)).unwrap();
     check(&p);
 }
+
+/// EXIF minimal : orientation seule.
+fn exif(o: u8) -> Vec<u8> {
+    let mut v = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".to_vec();
+    v.extend([o, 0, 0, 0, 0, 0, 0]);
+    v
+}
+
+/// Viewer S1 et D2 : une photo de téléphone sort droite, en pleine taille comme en miniature, par
+/// le décodeur Rust comme par celui de Windows.
+#[test]
+fn photo_redressee() {
+    let mut jpeg = Vec::new();
+    image::DynamicImage::ImageRgb8(sample()).write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+    let marquee = |o: u8| {
+        let mut e = b"Exif\0\0".to_vec();
+        e.extend(exif(o));
+        let mut v = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        v.extend((e.len() as u16 + 2).to_be_bytes());
+        v.extend(e);
+        v.extend(&jpeg[2..]);
+        v
+    };
+    let c = Cancel::new();
+    // où se retrouve le carré rouge du coin haut gauche : (à droite, en bas), et image couchée ou non
+    for (o, droite, bas, couchee) in [(1, false, false, false), (2, true, false, false), (3, true, true, false), (4, false, true, false), (5, false, false, true), (6, true, false, true), (7, true, true, true), (8, false, true, true)] {
+        let p = dir().join(format!("photo{o}.jpg"));
+        let octets = marquee(o);
+        assert_eq!(orientation(&octets, &p), o);
+        std::fs::write(&p, &octets).unwrap();
+        for (nom, i) in [("entière", decode(&p, &c).unwrap()), ("miniature", thumbnail(&p, 128, &c).unwrap())] {
+            let (w, h) = i.dimensions();
+            assert_eq!(h > w, couchee, "{nom} {o} : {w}×{h}");
+            if nom == "entière" {
+                assert_eq!((w.max(h), w.min(h)), (640, 400));
+            }
+            let (x, y) = (if droite { w - 1 - w / 60 } else { w / 60 }, if bas { h - 1 - h / 60 } else { h / 60 });
+            let px = i.get_pixel(x, y);
+            assert!(px[0] > 180 && px[1] < 80, "{nom} {o} : {px:?} en {x},{y}");
+        }
+    }
+    // PNG (bloc eXIf) et aperçu RAW (orientation dans l'en-tête du fichier)
+    let png = std::fs::read(write("oriente.png", image::ImageFormat::Png)).unwrap();
+    let mut bloc = b"eXIf".to_vec();
+    bloc.extend(exif(6));
+    let mut v = png[..33].to_vec();
+    v.extend((bloc.len() as u32 - 4).to_be_bytes());
+    v.extend(&bloc);
+    v.extend(crc32(&bloc).to_be_bytes());
+    v.extend(&png[33..]);
+    let p = dir().join("oriente2.png");
+    std::fs::write(&p, v).unwrap();
+    assert_eq!(decode(&p, &c).unwrap().dimensions(), (400, 640));
+    let mut raw = exif(8);
+    raw.extend(vec![0u8; 4096]);
+    raw.extend(&jpeg);
+    let p = dir().join("oriente.nef");
+    std::fs::write(&p, raw).unwrap();
+    assert_eq!(decode(&p, &c).unwrap().dimensions(), (400, 640));
+    assert_eq!(redresser(RgbaImage::new(3, 2), 6).dimensions(), (2, 3));
+}
+
+fn crc32(b: &[u8]) -> u32 {
+    !b.iter().fold(!0u32, |c, &x| (0..8).fold(c ^ x as u32, |c, _| if c & 1 != 0 { (c >> 1) ^ 0xEDB8_8320 } else { c >> 1 }))
+}
+
+/// Viewer D26 : un fichier coupé le dit en français, pas avec l'erreur du décodeur.
+#[test]
+fn fichier_coupe() {
+    for (n, f) in [("coupe.png", image::ImageFormat::Png), ("coupe.bmp", image::ImageFormat::Bmp)] {
+        let p = write(n, f);
+        let b = std::fs::read(&p).unwrap();
+        // (WIC, en repli, rend parfois le haut de l'image)
+        assert_eq!(std_decode(&b[..b.len() / 3], f).unwrap_err(), crate::tr!("fichier abîmé ou incomplet"), "{n}");
+    }
+}

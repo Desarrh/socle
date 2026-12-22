@@ -106,12 +106,20 @@ pub enum ToastKind {
 pub struct Toast {
     pub msg: String,
     pub kind: ToastKind,
-    born: Instant,
+    /// Première image où il a été montré : sa durée part de là.
+    vu: Option<Instant>,
     ttl: Duration,
+}
+
+impl Toast {
+    fn reste(&self) -> Duration {
+        self.ttl.saturating_sub(self.vu.map_or(Duration::ZERO, |v| v.elapsed()))
+    }
 }
 
 /// File de messages éphémères affichés dans la barre d'état (le plus récent d'abord).
 /// Aucun sondage : un seul `request_repaint_after` jusqu'à la prochaine expiration.
+/// Un message émis fenêtre cachée attend d'être dessiné ([`Toasts::ui`]) pour commencer à compter.
 #[derive(Default)]
 pub struct Toasts {
     items: VecDeque<Toast>,
@@ -120,7 +128,7 @@ pub struct Toasts {
 impl Toasts {
     pub fn push(&mut self, msg: impl Into<String>, kind: ToastKind) {
         let ttl = Duration::from_secs(if kind == ToastKind::Error { 8 } else { 4 });
-        self.items.push_front(Toast { msg: msg.into(), kind, born: Instant::now(), ttl });
+        self.items.push_front(Toast { msg: msg.into(), kind, vu: None, ttl });
         self.items.truncate(4);
     }
     pub fn info(&mut self, msg: impl Into<String>) {
@@ -134,15 +142,19 @@ impl Toasts {
     }
     /// Message affiché en ce moment.
     pub fn current(&self) -> Option<&Toast> {
-        self.items.iter().find(|t| t.born.elapsed() < t.ttl)
+        self.items.iter().find(|t| !t.reste().is_zero())
     }
 
-    /// Dessine le toast courant (à placer dans la barre d'état). Il s'estompe sur ses 400
+    /// Dessine le toast courant (à placer dans la barre d'état), coupé par « … » à la place
+    /// disponible : le texte entier est au survol, qui le retient. Il s'estompe sur ses 400
     /// dernières ms. Un clic le ferme.
     pub fn ui(&mut self, ui: &mut Ui, p: &Colors) {
-        self.items.retain(|t| t.born.elapsed() < t.ttl);
-        let Some(t) = self.items.front() else { return };
-        let left = t.ttl.saturating_sub(t.born.elapsed());
+        self.items.retain(|t| !t.reste().is_zero());
+        for t in &mut self.items {
+            t.vu.get_or_insert_with(Instant::now);
+        }
+        let Some(t) = self.items.front_mut() else { return };
+        let left = t.reste();
         let alpha = (left.as_secs_f32() / 0.4).min(1.0);
         let (color, icon) = match t.kind {
             ToastKind::Info => (p.text, Icon::Info),
@@ -154,7 +166,13 @@ impl Toasts {
             .horizontal(|ui| {
                 let (ir, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
                 icons::paint(ui.painter(), ir, icon, color);
-                ui.label(egui::RichText::new(&t.msg).color(color).size(crate::theme::taille::ETAT))
+                let g = trunc(ui, &t.msg, FontId::proportional(crate::theme::taille::ETAT), color, ui.available_width());
+                let coupe = g.elided;
+                let r = ui.label(g);
+                if coupe && r.hovered() {
+                    t.vu = Some(Instant::now());
+                }
+                if coupe { r.on_hover_text(&t.msg) } else { r }
             })
             .inner;
         if r.interact(Sense::click()).clicked() {
@@ -213,11 +231,16 @@ pub struct Modal<R> {
     pub close: bool,
 }
 
-/// Fenêtre modale sur fond assombri, centrée horizontalement, à `top` px du haut.
+/// Marge et bord du cadre d'une modale, des deux côtés.
+const CADRE_MODALE: f32 = 22.0;
+
+/// Fenêtre modale sur fond assombri, centrée horizontalement, à `top` px du haut (moins si la
+/// fenêtre est petite). `width` : largeur du contenu, réduite à la place disponible.
 /// Échap et clic sur le fond demandent la fermeture.
 pub fn modal<R>(ctx: &egui::Context, id: &str, p: &Colors, width: f32, top: f32, add: impl FnOnce(&mut Ui) -> R) -> Modal<R> {
     let screen = ctx.content_rect();
-    let w = width.min(screen.width() - 32.0);
+    let w = width.min(screen.width() - 32.0 - CADRE_MODALE);
+    let top = haut_modale(screen.height(), top);
     let esc = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     let backdrop = egui::Area::new(egui::Id::unique((id, "fond"))).order(egui::Order::Foreground).fade_in(false).fixed_pos(screen.min).show(ctx, |ui| {
         let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
@@ -227,7 +250,7 @@ pub fn modal<R>(ctx: &egui::Context, id: &str, p: &Colors, width: f32, top: f32,
     let inner = egui::Area::new(egui::Id::unique(id))
         .order(egui::Order::Tooltip)
         .fade_in(false) // apparition immédiate : réponse en moins d'une image
-        .fixed_pos(pos2(screen.center().x - w / 2.0, screen.top() + top))
+        .fixed_pos(pos2(screen.center().x - (w + CADRE_MODALE) / 2.0, screen.top() + top))
         .show(ctx, |ui| {
             Frame::new()
                 .fill(p.popup)
@@ -243,6 +266,11 @@ pub fn modal<R>(ctx: &egui::Context, id: &str, p: &Colors, width: f32, top: f32,
         })
         .inner;
     Modal { inner, close: esc || backdrop.inner }
+}
+
+/// Distance au haut de la fenêtre : `top`, ou 13 % de la hauteur dans une petite fenêtre.
+fn haut_modale(hauteur: f32, top: f32) -> f32 {
+    top.min(hauteur * 0.13).round()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -435,7 +463,7 @@ mod tests {
 
     fn frame(ctx: &egui::Context, events: Vec<egui::Event>, f: impl FnMut(&mut Ui)) {
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))), events, ..Default::default() };
-        let _ = ctx.run_ui(raw, f);
+        let _ = crate::image_d_essai(ctx, raw, f);
     }
 
     /// Le champ occupe exactement sa largeur, avec ou sans texte (bouton ×), et le widget
@@ -458,6 +486,92 @@ mod tests {
                 });
             });
             assert!(used <= 200.5, "le champ occupe {used} px au lieu de 200");
+        }
+    }
+
+    fn image(ctx: &egui::Context, w: f32, h: f32, mut events: Vec<egui::Event>, f: impl FnMut(&mut Ui)) -> egui::FullOutput {
+        events.insert(0, egui::Event::WindowFocused(true));
+        crate::image_d_essai(ctx, egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h))), events, ..Default::default() }, f)
+    }
+    fn textes(s: &[egui::epaint::ClippedShape]) -> Vec<(Rect, String)> {
+        fn voir(s: &egui::Shape, v: &mut Vec<(Rect, String)>) {
+            match s {
+                egui::Shape::Text(t) => v.push((t.visual_bounding_rect(), t.galley.rows.iter().map(|r| r.text()).collect())),
+                egui::Shape::Vec(l) => l.iter().for_each(|s| voir(s, v)),
+                _ => {}
+            }
+        }
+        let mut v = Vec::new();
+        s.iter().for_each(|s| voir(&s.shape, &mut v));
+        v
+    }
+
+    /// Lookout S1 : un message trop long est coupé à la place disponible, et le survol montre tout.
+    #[test]
+    fn toast_coupe_et_survol() {
+        let p = crate::theme::palette(false);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::default());
+        let mut t = Toasts::default();
+        let long = "Impossible d'enregistrer les réglages : le fichier est utilisé par un autre programme, réessayez plus tard";
+        t.error(long);
+        let mut pos = pos2(-10.0, -10.0);
+        let mut dernier = Vec::new();
+        for i in 0..40 {
+            // le pointeur se pose sur le message puis ne bouge plus ; l'horloge d'egui avance de 100 ms
+            let events = if i < 3 { vec![egui::Event::PointerMoved(pos)] } else { vec![] };
+            let entree = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(350.0, 300.0))), time: Some(i as f64 * 0.1), focused: true, events, ..Default::default() };
+            let o = crate::image_d_essai(&ctx, entree, |ui| {
+                ui.horizontal(|ui| t.ui(ui, &p));
+            });
+            dernier = textes(&o.shapes);
+            let (r, s) = dernier[0].clone();
+            assert!(r.right() <= 350.0 && s.ends_with('…'), "{r:?} {s}");
+            pos = r.center();
+        }
+        let tout: String = dernier[1..].iter().map(|t| t.1.as_str()).collect::<String>().replace(' ', "");
+        assert!(tout.contains(&long.replace(' ', "")), "infobulle : {dernier:?}");
+        // court : ni coupé ni infobulle
+        let mut t = Toasts::default();
+        t.ok("Copié");
+        let o = image(&ctx, 350.0, 300.0, vec![], |ui| t.ui(ui, &p));
+        assert_eq!(textes(&o.shapes).last().unwrap().1, "Copié");
+    }
+
+    /// Clip S2 : émis fenêtre cachée, un message dure depuis sa première image, pas depuis son
+    /// émission ; deux messages émis ensemble vieillissent ensemble.
+    #[test]
+    fn toast_compte_depuis_l_affichage() {
+        let p = crate::theme::palette(false);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::default());
+        let mut t = Toasts::default();
+        t.info("un");
+        t.info("deux");
+        assert!(t.items.iter().all(|t| t.vu.is_none()) && t.current().is_some_and(|t| t.msg == "deux"));
+        image(&ctx, 350.0, 300.0, vec![], |ui| t.ui(ui, &p));
+        assert!(t.items.iter().all(|t| t.vu.is_some()));
+        let avant = Instant::now() - Duration::from_secs(5);
+        t.items.iter_mut().for_each(|t| t.vu = Some(avant));
+        assert!(t.current().is_none(), "4 s après l'affichage : fini");
+        image(&ctx, 350.0, 300.0, vec![], |ui| t.ui(ui, &p));
+        assert!(t.items.is_empty());
+    }
+
+    /// Tasks S2 : une modale garde la même marge des deux côtés, même en fenêtre étroite.
+    #[test]
+    fn modale_centree() {
+        let p = crate::theme::palette(false);
+        for (large, haut) in [(350.0, 300.0), (900.0, 700.0)] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(egui::FontDefinitions::default());
+            for _ in 0..2 {
+                image(&ctx, large, haut, vec![], |ui| {
+                    modal(ui.ctx(), "essai", &p, 560.0, 70.0, |ui| ui.allocate_space(vec2(ui.available_width(), 40.0)));
+                });
+            }
+            let r = ctx.memory(|m| m.area_rect(egui::Id::unique("essai"))).unwrap();
+            assert!((r.left() - (large - r.right())).abs() <= 1.0 && r.left() >= 15.0, "{large} : {r:?}");
         }
     }
 

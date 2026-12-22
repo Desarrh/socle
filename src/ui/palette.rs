@@ -179,7 +179,9 @@ impl Palette {
                 ui.label(RichText::new(crate::tr!("Aucune commande ne correspond.")).color(p.muted));
             }
             let rows = order.len().min(shown);
-            egui::ScrollArea::vertical().max_height(40.0 * MAX_ROWS as f32).auto_shrink([false, true]).show(ui, |ui| {
+            // ce qui reste sous la liste : la ligne d'aide, le bas du cadre et 8 px de marge
+            let place = ctx.content_rect().bottom() - ui.cursor().top() - 4.0 - 16.0 - 11.0 - 8.0;
+            egui::ScrollArea::vertical().max_height((40.0 * MAX_ROWS as f32).min(place).max(40.0)).auto_shrink([false, true]).show(ui, |ui| {
                 for (k, &ci) in order.iter().take(rows).enumerate() {
                     let c = &commands[ci];
                     let (rect, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
@@ -263,7 +265,7 @@ pub fn help_window(ctx: &egui::Context, p: &Colors, open: &mut bool, commands: &
     let m = super::modal(ctx, "socle-aide", p, 560.0, 70.0, |ui| {
         ui.label(RichText::new(crate::tr!("Raccourcis clavier")).size(crate::theme::taille::TITRE).strong());
         ui.add_space(6.0);
-        egui::ScrollArea::vertical().max_height(ctx.content_rect().height() - 200.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 200.0).max(ctx.content_rect().height() * 0.5)).show(ui, |ui| {
             for g in &groups {
                 if !g.is_empty() {
                     super::section_header(ui, p, g);
@@ -310,6 +312,25 @@ mod tests {
         assert_eq!(pal.rank(&cmds)[0], 3, "les récentes d'abord");
     }
 
+    /// Viewer S4 : la palette tient dans une petite fenêtre, et ne change pas dans une grande.
+    #[test]
+    fn tient_dans_la_fenetre() {
+        let p = crate::theme::palette(false);
+        let cmds: Vec<Command> = (0..30).map(|i| Command::new(format!("{i}"), format!("Commande {i}"))).collect();
+        for (h, attendu) in [(300.0, 300.0), (480.0, 480.0), (900.0, 700.0)] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(egui::FontDefinitions::default());
+            let mut pal = Palette::default();
+            pal.open();
+            for _ in 0..3 {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(700.0, h))), ..Default::default() };
+                let _ = crate::image_d_essai(&ctx, raw, |ui| _ = pal.show(ui.ctx(), &p, &cmds));
+            }
+            let r = ctx.memory(|m| m.area_rect(egui::Id::unique("socle-palette"))).unwrap();
+            assert!(r.bottom() <= attendu && r.height() > h.min(500.0) * 0.6, "{h} : {r:?}");
+        }
+    }
+
     /// `open_with(":")` puis frappe de « 3000 » : la saisie continue après le « : » (rendu hors écran).
     #[test]
     fn ouverture_preremplie() {
@@ -319,7 +340,7 @@ mod tests {
         let mut pal = Palette::default();
         pal.open_with(":");
         let mut frame = |ev: Vec<egui::Event>| {
-            let _ = ctx.run_ui(egui::RawInput { events: ev, ..Default::default() }, |ui| {
+            let _ = crate::image_d_essai(&ctx, egui::RawInput { events: ev, ..Default::default() }, |ui| {
                 pal.show(ui.ctx(), &p, &cmds);
             });
         };

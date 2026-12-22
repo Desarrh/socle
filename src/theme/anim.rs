@@ -84,12 +84,12 @@ mod tests {
         let ctx = Context::default();
         regler(&ctx, false);
         let mut v = 0.0;
-        let _ = ctx.run_ui(Default::default(), |ui| v = t(ui.ctx(), Id::unique("x"), true));
+        let _ = crate::image_d_essai(&ctx, Default::default(), |ui| v = t(ui.ctx(), Id::unique("x"), true));
         assert_eq!(v, 1.0, "sans animation, la valeur saute à 1");
         assert!(!actives(&ctx));
         regler(&ctx, true);
-        let _ = ctx.run_ui(Default::default(), |ui| v = t(ui.ctx(), Id::unique("y"), false));
-        let _ = ctx.run_ui(Default::default(), |ui| v = t(ui.ctx(), Id::unique("y"), true));
+        let _ = crate::image_d_essai(&ctx, Default::default(), |ui| v = t(ui.ctx(), Id::unique("y"), false));
+        let _ = crate::image_d_essai(&ctx, Default::default(), |ui| v = t(ui.ctx(), Id::unique("y"), true));
         assert!(v < 1.0, "avec animation, la valeur part de 0");
     }
 }

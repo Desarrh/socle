@@ -18,6 +18,7 @@
 //! | [`crash`] | `crash` | `crash.log` + signalement au lancement suivant |
 //! | [`instance`] | `instance` | instance unique (mutex + tube nommé) |
 //! | [`update`] | `update` | mise à jour depuis GitHub Releases |
+//! | [`arret`] | `instance` ou `update` | arrêt de Windows : enregistrer et remettre en état avant la fin |
 //! | [`testmode`] | `testmode` | mode test : fenêtre invisible à l'écran (opacité 0) sans focus, capture PrintWindow, focus egui forcé, priorité basse |
 //! | [`paths`] | toujours compilé | dossiers `%APPDATA%` / `%LOCALAPPDATA%`, écriture atomique |
 //! | [`voisines`] | toujours compilé | retrouver les autres applis de la suite, où que soit leur dossier |
@@ -64,6 +65,13 @@ pub mod update;
 #[cfg(all(feature = "update", windows))]
 pub mod copper;
 
+#[cfg(all(any(feature = "instance", feature = "update"), windows))]
+pub mod arret;
+
+/// `CREATE_NO_WINDOW` : aucun programme lancé n'ouvre de console.
+#[cfg(all(feature = "update", windows))]
+pub(crate) const SANS_CONSOLE: u32 = 0x0800_0000;
+
 #[cfg(all(feature = "testmode", windows))]
 pub mod testmode;
 
@@ -85,6 +93,14 @@ pub(crate) fn catch<R>(f: impl FnOnce() -> R) -> std::thread::Result<R> {
 #[allow(dead_code)]
 pub(crate) fn panic_is_caught() -> bool {
     cfg!(panic = "unwind") && PANIC_CAUGHT.with(|c| c.get())
+}
+
+/// Une image d'essai, sans rien dessiner : egui exige que les textures rendues soient reprises.
+#[cfg(all(test, feature = "theme"))]
+pub(crate) fn image_d_essai(ctx: &egui::Context, entree: egui::RawInput, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+    let mut o = ctx.run_ui(entree, f);
+    o.textures_delta.clear();
+    o
 }
 
 /// Version du socle compilée dans l'exe (à afficher dans « À propos » pour repérer les apps

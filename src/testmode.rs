@@ -163,7 +163,7 @@ mod tests {
                 if k == 2 {
                     raw.events.push(egui::Event::Text("ok".into()));
                 }
-                let _ = ctx.run_ui(raw, |ui| {
+                let _ = crate::image_d_essai(&ctx, raw, |ui| {
                     let r = ui.add(egui::TextEdit::singleline(&mut txt).id(id));
                     if k == 0 {
                         r.request_focus();

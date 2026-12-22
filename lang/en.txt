@@ -287,3 +287,22 @@ Image du fond introuvable : {f} = Background image not found: {f}
 fichier trop gros = file too big
 Thème importé sans fond : ce fichier n'en contient pas = Theme imported without a background: this file doesn't include one
 Thème importé sans son image de fond, introuvable : {f} = Theme imported without its background image, which wasn't found: {f}
+
+# --- v0.8.0 : réglages jamais perdus, SVG, raccourcis récents ---
+Réglages non reconnus, laissés dans le fichier : {v} = Settings not recognized, left in the file: {v}
+Réglages illisibles pour l'instant, rien ne sera écrit : {e} = Settings can't be read right now, nothing will be written: {e}
+Réglages abîmés, copie gardée : {f} = Damaged settings, copy kept: {f}
+le fichier était pris par un autre programme au démarrage ; relancez l'application = the file was in use by another program at startup; restart the app
+{f} n'a pas pu être lu : rien n'est écrit par-dessus = {f} couldn't be read: nothing is written over it
+SVG trop lourd à dessiner = SVG too heavy to draw
+Saisie rapide = Quick add
+File de collage : coller le suivant = Paste queue: paste next
+Appli active : volume + = Active app: volume +
+Appli active : volume − = Active app: volume −
+Appli active : son = Active app: sound
+Entrée vidéo = Video input
+fichier abîmé ou incomplet = damaged or incomplete file
+variante de ce format non prise en charge = this variant of the format is not supported
+image trop grande pour la mémoire = image too large for memory
+format d'image inconnu = unknown image format
+aperçu RAW introuvable = no preview found in the RAW file
