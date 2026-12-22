@@ -82,6 +82,7 @@ Mesurée par `sh scripts/taille.sh` (le 20/11, v0.1.4 à v0.1.5 ; les features d
 | `images` + `img-wic` | +1 075 Ko | WIC : +14 Ko |
 | `images` + `img-exr` | +1 761 Ko | EXR : +700 Ko |
 | `images` + `img-svg` | +2 176 Ko | SVG : +1 115 Ko |
+| `images` + `img-svg-text` | | texte des SVG : +1 560 Ko de plus que `img-svg` (mesuré le 23/12, v0.8.1) |
 | `images` + `img-jxl` | +3 317 Ko | JPEG XL : +2 256 Ko |
 | `settings` | +76 Ko | |
 | `crash` | +33 Ko | |

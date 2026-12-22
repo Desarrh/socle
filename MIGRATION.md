@@ -562,6 +562,13 @@ Compatible : aucun appel ne change de forme. `tag = "v0.8.0"`, puis `cargo updat
 3. Structures de réglages : `#[serde(default)]` partout, y compris sur les structures imbriquées et dans les listes. Sans lui, une valeur incomprise fait écarter tout l'élément (il reste dans le fichier). Les champs inconnus ne sont pas vus à travers `#[serde(flatten)]` ni dans une énumération étiquetée (`tag = "…"`).
 4. Contenu JSON qui n'est pas un fichier du socle (chiffré, par exemple) : `settings::comprendre::<T>(&octets)`, même tolérance. Une appli qui lit ses réglages elle-même (Lookout) gagne tout en passant par `lire_de` et `save_to`.
 5. **Arrêt de Windows** : vérifier que la fermeture donnée à `copper::ecouter` enregistre **et** remet en état, sans question, en moins de 4 s. `socle::arret::en_cours()` est vrai à ce moment : s'en servir pour ne pas refuser (« une copie est en cours ») ni demander. Autre fermeture que celle de Copper : `socle::arret::ecouter(f)` **avant** `copper::ecouter`.
-6. **SVG** : `images::texte_svg_ignore(&chemin)` dit si du texte manque à l'image ; ou activer la feature `img-svg-text`, et il est dessiné avec les polices de Windows (lues à la première image qui en a besoin).
+6. **SVG** : `images::texte_svg_ignore(&chemin)` dit si du texte manque à l'image ; ou activer la feature `img-svg-text` (+1,5 Mo dans l'exe), et il est dessiné avec les polices de Windows (lues à la première image qui en a besoin).
 7. Décodage maison d'une photo (aperçu rapide de Viewer) : `images::redresser(img, images::orientation(&octets, &chemin))`, et échanger largeur et hauteur d'origine si l'orientation vaut 5 à 8.
 8. Fichiers jetables réécrits souvent (état partagé, cache) : `paths::write_jetable` au lieu de `write_atomic`, même garantie de fichier jamais à moitié écrit, sans attendre le disque.
+
+## 34. v0.8.1 : l'onglet Apparence aux couleurs de l'appli, petites demandes
+
+- **Automatique** : recherche floue, deux lettres inversées acceptées dès 4 lettres, au début d'un mot (`wrod` pour Word). Aucune autre faute sous 5 lettres.
+- **Automatique** : F1, les noms sont alignés d'un groupe à l'autre.
+- **Automatique** : dans l'onglet Apparence, un réglage sans effet n'est plus montré (flou, verre et cadrage sur un fond uni ; détails de la nuit en mode Jour) au lieu d'être grisé.
+- **À appeler**, seulement si l'appli dessine avec d'autres couleurs que `hab.palette()` (Clip) : `hab.set_palette_affichee(Some(p))` chaque fois qu'elles changent. `reglages`, `reglages_fond`, `reglages_perso` et l'invite de dépôt les prennent.

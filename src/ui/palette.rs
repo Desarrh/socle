@@ -262,17 +262,24 @@ pub fn help_window(ctx: &egui::Context, p: &Colors, open: &mut bool, commands: &
             groups.push(&c.group);
         }
     }
+    let touches = |c: &Command| RichText::new(crate::i18n::keys(&c.keys)).monospace().color(p.accent);
     let m = super::modal(ctx, "socle-aide", p, 560.0, 70.0, |ui| {
         ui.label(RichText::new(crate::tr!("Raccourcis clavier")).size(crate::theme::taille::TITRE).strong());
         ui.add_space(6.0);
         egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 200.0).max(ctx.content_rect().height() * 0.5)).show(ui, |ui| {
+            // même largeur dans tous les groupes : les noms restent alignés
+            let largeur = |c: &Command| egui::WidgetText::from(touches(c)).into_galley(ui, None, f32::INFINITY, egui::TextStyle::Body).size().x;
+            let large = commands.iter().filter(|c| !c.keys.is_empty()).map(largeur).fold(0.0, f32::max);
             for g in &groups {
                 if !g.is_empty() {
                     super::section_header(ui, p, g);
                 }
                 egui::Grid::new(("socle-aide", *g)).num_columns(2).spacing(vec2(16.0, 6.0)).show(ui, |ui| {
                     for c in commands.iter().filter(|c| !c.keys.is_empty() && c.group == *g) {
-                        ui.label(RichText::new(crate::i18n::keys(&c.keys)).monospace().color(p.accent));
+                        ui.horizontal(|ui| {
+                            ui.set_min_width(large);
+                            ui.label(touches(c));
+                        });
                         ui.label(&c.label);
                         ui.end_row();
                     }
@@ -328,6 +335,28 @@ mod tests {
             }
             let r = ctx.memory(|m| m.area_rect(egui::Id::unique("socle-palette"))).unwrap();
             assert!(r.bottom() <= attendu && r.height() > h.min(500.0) * 0.6, "{h} : {r:?}");
+        }
+    }
+
+    /// Viewer V15 : dans F1, les noms commencent au même endroit d'un groupe à l'autre.
+    #[test]
+    fn aide_alignee() {
+        let p = crate::theme::palette(false);
+        let cmds = [
+            Command::new("a", "Nom un").group("Vue").keys("F2"),
+            Command::new("b", "Nom deux").group("Fichier").keys("Ctrl+Maj+Alt+G"),
+            Command::new("c", "Nom trois").group("Édition").keys("Ctrl+C"),
+        ];
+        let ctx = egui::Context::default();
+        ctx.set_fonts(egui::FontDefinitions::default());
+        for w in [350.0, 700.0] {
+            let mut x = Vec::new();
+            for _ in 0..3 {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(w, 500.0))), ..Default::default() };
+                let o = crate::image_d_essai(&ctx, raw, |ui| help_window(ui.ctx(), &p, &mut true, &cmds));
+                x = o.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { t.galley.text().starts_with("Nom ").then_some(t.pos.x) } else { None }).collect();
+            }
+            assert!(x.len() == 3 && x.iter().all(|a| (a - x[0]).abs() < 0.6), "{w} : {x:?}");
         }
     }
 

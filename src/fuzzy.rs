@@ -1,8 +1,8 @@
 //! Recherche floue (QoL T4) : tolère les **accents**, la **casse**, les **initiales**
 //! (`ec` → « Explorateur Cache », `ul` → `UltimateLauncher`), les **lettres sautées**
 //! (`explr` → « explorateur ») et les **fautes de frappe** (`exploarteur` : 1 faute dès 5
-//! lettres, 2 dès 9 ; deux lettres inversées comptent pour une). Dans un texte de plus de 100
-//! signes, seuls comptent le mot exact et les fautes de frappe.
+//! lettres, 2 dès 9 ; deux lettres inversées comptent pour une, et passent dès 4 lettres en début
+//! de mot : `wrod`). Dans un texte de plus de 100 signes, seuls comptent le mot exact et les fautes de frappe.
 //!
 //! Objectif : < 5 ms pour 100 000 entrées (voir `benches/perf.rs`). Comment :
 //! - les entrées sont **repliées une seule fois** (minuscules, sans accents) dans un seul tampon
@@ -329,6 +329,8 @@ struct Part {
     bag_n: u32,
     /// Fautes tolérées (0 si la requête est trop courte).
     k: u32,
+    /// Requête de 4 lettres : les mêmes avec deux voisines inversées, seule faute admise.
+    inverses: Vec<memmem::Finder<'static>>,
     /// Table de Myers : bits des positions de chaque octet dans la requête.
     peq: Box<[u64; 256]>,
 }
@@ -341,11 +343,19 @@ impl Part {
         let m = needle.len();
         // 1 faute dès 5 lettres, 2 dès 9 (en dessous, trop de faux positifs)
         let k = if m < 5 { 0 } else if m < 9 { 1 } else { 2 };
+        let mut inverses = Vec::new();
+        for i in 0..if m == 4 { 3 } else { 0 } {
+            let mut v = needle.clone();
+            v.swap(i, i + 1);
+            if v != needle {
+                inverses.push(memmem::Finder::new(&v).into_owned());
+            }
+        }
         let mut peq = Box::new([0u64; 256]);
         for (i, &c) in needle.iter().take(64).enumerate() {
             peq[c as usize] |= 1 << i;
         }
-        Part { finder, bag, bag_n: bag.count_ones(), k, peq, needle }
+        Part { finder, bag, bag_n: bag.count_ones(), k, inverses, peq, needle }
     }
 
     /// (type, score) ou `None`.
@@ -377,6 +387,11 @@ impl Part {
                 let kind = if initials { Kind::Initials } else { Kind::Subsequence };
                 let base = if initials { 1500 } else { 900 };
                 return Some((kind, base + s - len.min(300) / 4));
+            }
+            // en début de mot seulement : court, donc vite trouvé au milieu d'un autre
+            let debut = |p: usize| p == 0 || p < 64 && words & (1 << p) != 0 || hay[p - 1] < 128 && !hay[p - 1].is_ascii_alphanumeric();
+            if self.bag_n >= 3 && self.inverses.iter().any(|f| f.find_iter(hay).any(debut)) {
+                return Some((Kind::Typo, 350 - len.min(300) / 4));
             }
         }
         // 3. Fautes de frappe (distance d'édition sur la meilleure sous-chaîne).
@@ -656,6 +671,13 @@ mod tests {
             assert_eq!(kind(nom, tape), Some(Kind::Typo), "{tape}");
         }
         assert_eq!(kind("Discord", "discdro"), None, "deux fautes sur un mot court");
+        // 4 lettres : l'inversion, au début d'un mot, et aucune autre faute
+        for (nom, tape) in [("Word", "wrod"), ("Microsoft Word", "wodr"), ("Tube", "tbue"), ("Bloc-notes", "bolc"), ("MonWord", "wrod")] {
+            assert_eq!(kind(nom, tape), Some(Kind::Typo), "{tape}");
+        }
+        for (nom, tape) in [("Password", "wrod"), ("Word", "wprd"), ("Word", "wors"), ("Mot", "mto")] {
+            assert_eq!(kind(nom, tape), None, "{tape}");
+        }
     }
 
     /// Clip S1 : « facture » ne sort plus un paragraphe qui ne le contient pas, mais une faute de

@@ -205,6 +205,8 @@ pub struct Habillage {
     vue: String,
     sombre: bool,
     pal: Palette,
+    /// Couleurs de l'appli, si elle ne garde pas celles de [`palette`](Self::palette).
+    pal_appli: Option<Palette>,
     calques: Option<Arc<Calques>>,
     demande_calques: Option<Demande>,
     en_cours: Option<(Demande, Cancel)>,
@@ -281,6 +283,7 @@ impl Habillage {
             vue: String::new(),
             sombre,
             pal: super::palette(sombre),
+            pal_appli: None,
             calques: None,
             demande_calques: None,
             en_cours: None,
@@ -441,6 +444,17 @@ impl Habillage {
     /// Couleurs à utiliser cette image (accent et surfaces adaptés au fond).
     pub fn palette(&self) -> &Palette {
         &self.pal
+    }
+
+    /// Couleurs avec lesquelles l'appli dessine, si elle remplace celles de
+    /// [`palette`](Self::palette) : l'onglet « Apparence » les prend. À redonner quand elles
+    /// changent (chaque image convient) ; `None` : celles du socle.
+    pub fn set_palette_affichee(&mut self, p: Option<Palette>) {
+        self.pal_appli = p;
+    }
+
+    fn palette_affichee(&self) -> Palette {
+        self.pal_appli.unwrap_or(self.pal)
     }
 
     pub fn sombre(&self) -> bool {
@@ -1163,12 +1177,12 @@ impl Habillage {
 
     /// Invite « Déposer pour en faire le fond », par-dessus tout.
     pub fn invite_depot(&self, ctx: &Context) {
-        let p = &self.pal;
+        let p = &self.palette_affichee();
         let r = ctx.content_rect();
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::unique("socle.depot")));
         painter.rect_filled(r, 0.0, Color32::BLACK.gamma_multiply(0.45));
         let b = Rect::from_center_size(r.center(), egui::vec2(380.0, 120.0));
-        painter.rect(b, CornerRadius::same(18), self.palette_base().surface, Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
+        painter.rect(b, CornerRadius::same(18), p.popup, Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
         crate::icons::paint(&painter, Rect::from_center_size(b.center() - egui::vec2(0.0, 22.0), egui::vec2(30.0, 30.0)), Icon::Image, p.accent);
         painter.text(b.center() + egui::vec2(0.0, 22.0), egui::Align2::CENTER_CENTER, tr!("Déposer pour en faire le fond"), egui::FontId::proportional(16.0), p.text);
     }
@@ -1322,7 +1336,7 @@ impl Habillage {
     /// Première moitié de l'onglet : thème, fond, accent, mouvement.
     pub fn reglages_fond(&mut self, ui: &mut Ui) -> bool {
         let ctx = ui.ctx().clone();
-        let p = self.pal;
+        let p = self.palette_affichee();
         let avant = self.apparence.clone();
         if Self::survol_fichiers(&ctx) {
             self.invite_depot(&ctx);
@@ -1413,8 +1427,12 @@ impl Habillage {
         });
         ui.add_space(12.0);
 
+        // sur un fond uni, ces réglages n'ont aucun effet
         let image = !f.source.est_uni();
-        ui.add_enabled_ui(image, |ui| {
+        ui.scope(|ui| {
+            if !image {
+                return;
+            }
             ui.spacing_mut().slider_width = (ui.available_width() - 140.0).clamp(120.0, 320.0);
             egui::Grid::new("socle.apparence").num_columns(2).spacing([18.0, 10.0]).show(ui, |ui| {
                 ui.label(tr!("Flou du fond"));
@@ -1553,7 +1571,7 @@ impl Habillage {
     /// Seconde moitié de l'onglet : texte, disposition, profil Nuit, thèmes.
     pub fn reglages_perso(&mut self, ui: &mut Ui) -> bool {
         let ctx = ui.ctx().clone();
-        let p = self.pal;
+        let p = self.palette_affichee();
         let avant = self.apparence.clone();
         let json = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("json"))));
         if let Some(j) = json {
@@ -1626,7 +1644,10 @@ impl Habillage {
         });
         ui.add_space(8.0);
         let actif = self.apparence.nuit.mode != ModeNuit::Jour;
-        ui.add_enabled_ui(actif, |ui| {
+        ui.scope(|ui| {
+            if !actif {
+                return;
+            }
             egui::Grid::new("socle.apparence.nuit").num_columns(2).spacing([18.0, 10.0]).show(ui, |ui| {
                 let n = &mut self.apparence.nuit;
                 ui.label(tr!("Thème"));
@@ -1722,10 +1743,10 @@ impl Habillage {
     }
 
     fn dessiner_apercu(&mut self, ui: &Ui, r: Rect) {
-        let p = self.pal;
+        let p = self.palette_affichee();
         let rad = CornerRadius::same(10);
         let Some(c) = self.calques.clone().filter(|_| self.avec_image()) else {
-            ui.painter().rect_filled(r, rad, self.palette_base().bg);
+            ui.painter().rect_filled(r, rad, self.pal_appli.map_or(self.palette_base().bg, |p| p.bg));
             ui.painter().rect_stroke(r, rad, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
             return;
         };
@@ -2255,5 +2276,62 @@ mod tests {
         let b: Apparence = serde_json::from_str(&serde_json::to_string(&h.apparence).unwrap()).unwrap();
         assert_eq!(b.theme, Some(ModeTheme::Perso));
         assert_eq!(b.couleurs, h.apparence.couleurs);
+    }
+
+    /// Textes et couleurs de remplissage dessinés par `f`.
+    fn dessine(h: &mut Habillage, ctx: &Context, mut f: impl FnMut(&mut Habillage, &mut Ui)) -> (Vec<String>, Vec<Color32>) {
+        fn voir(s: &egui::Shape, t: &mut Vec<String>, c: &mut Vec<Color32>) {
+            match s {
+                egui::Shape::Text(x) => t.push(x.galley.rows.iter().map(|r| r.text()).collect()),
+                egui::Shape::Rect(r) => c.push(r.fill),
+                egui::Shape::Vec(l) => l.iter().for_each(|s| voir(s, t, c)),
+                _ => {}
+            }
+        }
+        let entree = || egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(700.0, 900.0))), ..Default::default() };
+        // deux images : la première mesure les grilles sans les montrer
+        crate::image_d_essai(ctx, entree(), |ui| f(h, ui));
+        let o = crate::image_d_essai(ctx, entree(), |ui| f(h, ui));
+        let (mut t, mut c) = (Vec::new(), Vec::new());
+        o.shapes.iter().for_each(|s| voir(&s.shape, &mut t, &mut c));
+        (t, c)
+    }
+
+    /// Clip V5 : un réglage sans effet n'est pas montré.
+    #[test]
+    fn reglages_sans_effet_absents() {
+        let ctx = Context::default();
+        let d = std::env::temp_dir().join(format!("socle-sans-effet-{}", std::process::id()));
+        let mut h = appli(&ctx, super::super::identite::MEMOIRE, Apparence { fond: Some(Fond { source: Source::Uni, ..Fond::default() }), ..Apparence::default() }, &d);
+        let a = |t: &[String], x: &str| t.iter().any(|t| t == x);
+        let (t, _) = dessine(&mut h, &ctx, |h, ui| _ = h.reglages_fond(ui));
+        assert!(a(&t, "Fond") && a(&t, "Accent"), "{t:?}");
+        assert!(!a(&t, "Flou du verre") && !a(&t, "Cadrage"), "{t:?}");
+        let (t, _) = dessine(&mut h, &ctx, |h, ui| _ = h.reglages_perso(ui));
+        assert!(a(&t, "Densité") && !a(&t, "Assombrir"), "{t:?}");
+        h.apparence.nuit.mode = ModeNuit::Nuit;
+        let (t, _) = dessine(&mut h, &ctx, |h, ui| _ = h.reglages_perso(ui));
+        assert!(a(&t, "Assombrir"), "{t:?}");
+        h.apparence.fond = Some(Fond { source: Source::Image { chemin: "absente.png".into() }, ..Fond::default() });
+        let (t, _) = dessine(&mut h, &ctx, |h, ui| _ = h.reglages_fond(ui));
+        assert!(a(&t, "Flou du verre") && a(&t, "Cadrage"), "{t:?}");
+    }
+
+    /// Clip V4 : l'onglet prend les couleurs de l'appli.
+    #[test]
+    fn reglages_aux_couleurs_de_l_appli() {
+        let ctx = Context::default();
+        let d = std::env::temp_dir().join(format!("socle-couleurs-{}", std::process::id()));
+        let mut h = appli(&ctx, super::super::identite::MEMOIRE, Apparence { fond: Some(Fond { source: Source::Uni, ..Fond::default() }), ..Apparence::default() }, &d);
+        let socle = *h.palette();
+        let brun = Palette { bg: crate::theme::hex(0x2A2018), soft: crate::theme::hex(0x4A3A2C), ..socle };
+        let tout = |h: &mut Habillage, ui: &mut Ui| _ = h.reglages(ui);
+        let (_, c) = dessine(&mut h, &ctx, tout);
+        assert!(c.contains(&socle.soft) && !c.contains(&brun.soft));
+        h.set_palette_affichee(Some(brun));
+        // les boutons d'egui suivent les visuels de l'appli, pas cette palette
+        crate::theme::apply(&ctx, &brun);
+        let (_, c) = dessine(&mut h, &ctx, tout);
+        assert!(c.contains(&brun.soft) && c.contains(&brun.bg) && !c.contains(&socle.soft) && !c.contains(&socle.bg), "{c:?}");
     }
 }
