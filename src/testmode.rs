@@ -177,6 +177,14 @@ mod tests {
         assert_eq!(run(true), (true, "ok".to_string()));
     }
 
+    /// `fond` lance les essais dans une station Windows invisible, où rien ne se capture.
+    fn station_visible() -> bool {
+        use windows_sys::Win32::System::StationsAndDesktops::{GetProcessWindowStation, GetUserObjectInformationW, UOI_NAME};
+        let mut n = [0u16; 32];
+        unsafe { GetUserObjectInformationW(GetProcessWindowStation(), UOI_NAME, n.as_mut_ptr().cast(), 64, std::ptr::null_mut()) };
+        String::from_utf16_lossy(&n).starts_with("WinSta0")
+    }
+
     #[test]
     fn fenetre_cachee_et_capture() {
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
@@ -191,7 +199,10 @@ mod tests {
         assert!(ex & WS_EX_NOACTIVATE as isize != 0 && ex & WS_EX_LAYERED as isize != 0 && ex & WS_EX_TRANSPARENT as isize != 0);
         let shot = capture(h as isize);
         unsafe { DestroyWindow(h) };
-        let (w, ht, px) = shot.expect("capture PrintWindow");
+        let Some((w, ht, px)) = shot else {
+            assert!(!station_visible(), "capture PrintWindow");
+            return println!("station invisible : capture non vérifiée");
+        };
         assert_eq!((w, ht, px.len()), (120, 80, 120 * 80 * 4));
         assert!(capture(0).is_none());
     }

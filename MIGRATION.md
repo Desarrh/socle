@@ -572,3 +572,8 @@ Compatible : aucun appel ne change de forme. `tag = "v0.8.0"`, puis `cargo updat
 - **Automatique** : F1, les noms sont alignés d'un groupe à l'autre.
 - **Automatique** : dans l'onglet Apparence, un réglage sans effet n'est plus montré (flou, verre et cadrage sur un fond uni ; détails de la nuit en mode Jour) au lieu d'être grisé.
 - **À appeler**, seulement si l'appli dessine avec d'autres couleurs que `hab.palette()` (Clip) : `hab.set_palette_affichee(Some(p))` chaque fois qu'elles changent. `reglages`, `reglages_fond`, `reglages_perso` et l'invite de dépôt les prennent.
+
+## 35. v0.8.2 : moins de mémoire
+
+- **Automatique** : Segoe UI, Consolas, les symboles, le gras et les emoji sont projetés depuis `C:\Windows\Fonts` au lieu d'être copiés (mesuré : 4,1 → 0,6 Mo par appli avec les polices par défaut, 17,3 → 0,1 Mo avec toutes). Une appli qui le faisait elle-même (Tasks) peut retirer son code.
+- **À appeler** quand la fenêtre se cache pour longtemps : `hab.liberer()` rend la mémoire du fond (7 à 30 Mo). Rien à appeler au retour : il revient du cache en 15 à 60 ms, et l'accent ne change pas en attendant.

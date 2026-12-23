@@ -76,13 +76,13 @@ pub fn display() -> egui::FontFamily {
     egui::FontFamily::Name("display".into())
 }
 
-/// Ajoute Segoe UI Black (~0,9 Mo en RAM) pour les titres « affiche » des applis dont
+/// Ajoute Segoe UI Black pour les titres « affiche » des applis dont
 /// l'identité le demande. Famille [`display`] ; repli sur Segoe UI pour les glyphes absents.
 pub fn install_display(ctx: &egui::Context) -> bool {
-    let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguibl.ttf") else { return false };
+    let Some(police) = police_windows("seguibl.ttf") else { return false };
     ctx.add_font(egui::epaint::text::FontInsert::new(
         "segoe-black",
-        egui::FontData::from_owned(bytes),
+        police,
         vec![egui::epaint::text::InsertFontFamily { family: display(), priority: egui::epaint::text::FontPriority::Highest }],
     ));
     true
@@ -285,7 +285,7 @@ pub struct FontOptions {
     /// Segoe UI Bold (~1 Mo) pour la famille `bold`. Sans lui, `bold` est un alias de Segoe UI
     /// normal (même rendu, aucun coût) : le code qui l'utilise marche toujours.
     pub bold: bool,
-    /// Segoe UI Emoji (~13 Mo en RAM !) : seulement si l'app affiche des emoji venus de
+    /// Segoe UI Emoji (~13 Mo, projetés) : seulement si l'app affiche des emoji venus de
     /// l'extérieur (titres YouTube, noms de fichiers…).
     pub emoji: bool,
     /// Segoe UI Symbol (~2,5 Mo) en secours : flèches, ⋯, ●, symboles techniques. Activé par
@@ -313,35 +313,77 @@ pub fn install_fonts_with(ctx: &egui::Context, opt: FontOptions) {
     crate::icons::set_bold_available(true);
 }
 
+/// Police de `C:\Windows\Fonts`, projetée en mémoire jusqu'à la fin du programme : ses pages sont
+/// celles du cache de Windows, partagées entre les applis, et ne comptent pas dans la mémoire de
+/// celle-ci. Lue normalement si la projection échoue.
+fn police_windows(nom: &str) -> Option<egui::FontData> {
+    let chemin = std::path::Path::new(r"C:\Windows\Fonts").join(nom);
+    #[cfg(windows)]
+    if let Some(vue) = projeter(&chemin) {
+        return Some(egui::FontData::from_static(vue));
+    }
+    std::fs::read(chemin).ok().map(egui::FontData::from_owned)
+}
+
+/// Contenu d'un fichier que rien ne modifie, sans le copier. Une seule vue par fichier, gardée
+/// jusqu'à la fin.
+#[cfg(windows)]
+fn projeter(chemin: &std::path::Path) -> Option<&'static [u8]> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Memory::{CreateFileMappingW, FILE_MAP_READ, MapViewOfFile, PAGE_READONLY};
+    static VUES: std::sync::Mutex<Vec<(std::path::PathBuf, &'static [u8])>> = std::sync::Mutex::new(Vec::new());
+    let mut vues = VUES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, v)) = vues.iter().find(|(p, _)| p == chemin) {
+        return Some(v);
+    }
+    let f = std::fs::File::open(chemin).ok()?;
+    let n = usize::try_from(f.metadata().ok()?.len()).ok().filter(|n| *n > 0)?;
+    // la vue garde le fichier ouvert : Windows refuse alors de le raccourcir, elle reste valide
+    let vue = unsafe {
+        let m = CreateFileMappingW(f.as_raw_handle(), std::ptr::null(), PAGE_READONLY, 0, 0, std::ptr::null());
+        if m.is_null() {
+            return None;
+        }
+        let v = MapViewOfFile(m, FILE_MAP_READ, 0, 0, n);
+        CloseHandle(m);
+        if v.Value.is_null() {
+            return None;
+        }
+        std::slice::from_raw_parts(v.Value.cast::<u8>(), n)
+    };
+    vues.push((chemin.to_path_buf(), vue));
+    Some(vue)
+}
+
 /// Définitions de polices (séparé pour les tests et la mesure de RAM).
 pub fn font_definitions(opt: FontOptions) -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
-    let load = |p: &str| std::fs::read(p).ok();
-    if let Some(bytes) = load(r"C:\Windows\Fonts\segoeui.ttf") {
-        fonts.font_data.insert("segoe".into(), egui::FontData::from_owned(bytes).into());
+    if let Some(bytes) = police_windows("segoeui.ttf") {
+        fonts.font_data.insert("segoe".into(), bytes.into());
         fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "segoe".into());
     }
-    if let Some(bytes) = load(r"C:\Windows\Fonts\consola.ttf") {
-        fonts.font_data.insert("consolas".into(), egui::FontData::from_owned(bytes).into());
+    if let Some(bytes) = police_windows("consola.ttf") {
+        fonts.font_data.insert("consolas".into(), bytes.into());
         fonts.families.entry(egui::FontFamily::Monospace).or_default().insert(0, "consolas".into());
     }
     if opt.emoji {
-        if let Some(bytes) = load(r"C:\Windows\Fonts\seguiemj.ttf") {
-            fonts.font_data.insert("emoji".into(), egui::FontData::from_owned(bytes).into());
+        if let Some(bytes) = police_windows("seguiemj.ttf") {
+            fonts.font_data.insert("emoji".into(), bytes.into());
             fonts.families.entry(egui::FontFamily::Proportional).or_default().push("emoji".into());
         }
     }
     if opt.symbols {
-        if let Some(bytes) = load(r"C:\Windows\Fonts\seguisym.ttf") {
-            fonts.font_data.insert("segsym".into(), egui::FontData::from_owned(bytes).into());
+        if let Some(bytes) = police_windows("seguisym.ttf") {
+            fonts.font_data.insert("segsym".into(), bytes.into());
             fonts.families.entry(egui::FontFamily::Proportional).or_default().push("segsym".into());
         }
     }
     // Famille `bold` : toujours définie (sinon egui paniquerait), vrai gras seulement sur demande.
     let mut bold = Vec::new();
     if opt.bold {
-        if let Some(bytes) = load(r"C:\Windows\Fonts\segoeuib.ttf") {
-            fonts.font_data.insert("segoe-bold".into(), egui::FontData::from_owned(bytes).into());
+        if let Some(bytes) = police_windows("segoeuib.ttf") {
+            fonts.font_data.insert("segoe-bold".into(), bytes.into());
             bold.push("segoe-bold".to_string());
         }
     }
@@ -353,6 +395,19 @@ pub fn font_definitions(opt: FontOptions) -> egui::FontDefinitions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tasks O3 : les polices de Windows sont projetées, une seule fois, et identiques au fichier.
+    #[cfg(windows)]
+    #[test]
+    fn polices_projetees() {
+        let (a, b) = (font_definitions(FontOptions::default()), font_definitions(FontOptions::default()));
+        for (n, f) in [("segoe", "segoeui.ttf"), ("consolas", "consola.ttf"), ("segsym", "seguisym.ttf")] {
+            let (va, vb): (&[u8], &[u8]) = ((*a.font_data[n].font).as_ref(), (*b.font_data[n].font).as_ref());
+            assert_eq!(va.as_ptr(), vb.as_ptr(), "{n} : une copie par appel");
+            assert!(va == std::fs::read(std::path::Path::new(r"C:\Windows\Fonts").join(f)).unwrap(), "{n}");
+        }
+        assert!(projeter(std::path::Path::new(r"C:\Windows\Fonts\absente.ttf")).is_none());
+    }
 
     #[test]
     fn polices_par_defaut_legeres() {

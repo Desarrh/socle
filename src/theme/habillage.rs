@@ -208,6 +208,8 @@ pub struct Habillage {
     /// Couleurs de l'appli, si elle ne garde pas celles de [`palette`](Self::palette).
     pal_appli: Option<Palette>,
     calques: Option<Arc<Calques>>,
+    /// Accent de l'image, gardé entre [`liberer`](Self::liberer) et le retour du fond.
+    accent_garde: Option<Color32>,
     demande_calques: Option<Demande>,
     en_cours: Option<(Demande, Cancel)>,
     retour: Arc<Mutex<Option<Resultat>>>,
@@ -285,6 +287,7 @@ impl Habillage {
             pal: super::palette(sombre),
             pal_appli: None,
             calques: None,
+            accent_garde: None,
             demande_calques: None,
             en_cours: None,
             retour: Arc::new(Mutex::new(None)),
@@ -521,7 +524,7 @@ impl Habillage {
         let Some(c) = &self.calques else {
             // image pas encore prête (ou fenêtre jamais montrée : widget, icône) : l'accent reçu
             // avec le thème est déjà le bon
-            return recu.filter(|(p, _)| matches!(self.fond_actif().source, Source::Image { chemin } if chemin == *p)).map(|(_, v)| super::hex(*v));
+            return recu.filter(|(p, _)| matches!(self.fond_actif().source, Source::Image { chemin } if chemin == *p)).map(|(_, v)| super::hex(*v)).or(self.accent_garde.filter(|_| !self.fond_actif().source.est_uni()));
         };
         recu.filter(|(p, _)| c.chemin.as_ref() == Some(p)).map(|(_, v)| super::hex(*v)).or(c.accent)
     }
@@ -1090,6 +1093,26 @@ impl Habillage {
             Some(c) => fond::copier(c, buf, w, h, &zones(ctx)),
             None => buf.fill(self.palette_base().clear_u32()),
         }
+    }
+
+    /// La fenêtre se cache pour longtemps (près de l'horloge) : rend la mémoire du fond, 7 à 30 Mo.
+    /// Rien à appeler au retour : la première image le redemande, et il revient du cache en 15 à
+    /// 60 ms (couleur du thème en attendant). Sans effet sur un fond uni ou imposé par l'appli.
+    pub fn liberer(&mut self) {
+        if self.impose {
+            return;
+        }
+        self.accent_garde = self.accent_de_l_image();
+        if let Some((_, c)) = self.en_cours.take() {
+            c.cancel();
+        }
+        if let Ok(mut r) = self.retour.lock() {
+            *r = None;
+        }
+        if self.suivi {
+            suivi::scene(self.hwnd, None);
+        }
+        (self.calques, self.bureau, self.demande_calques, self.apercu) = (None, None, None, None);
     }
 
     /// Lance la préparation si la demande a changé. Un simple changement de taille attend
@@ -2295,6 +2318,32 @@ mod tests {
         let (mut t, mut c) = (Vec::new(), Vec::new());
         o.shapes.iter().for_each(|s| voir(&s.shape, &mut t, &mut c));
         (t, c)
+    }
+
+    /// Tasks O2 : fenêtre cachée, le fond est rendu ; au retour il revient pareil, sans que
+    /// l'accent passe par une autre couleur.
+    #[test]
+    fn fond_libere_puis_refait() {
+        let ctx = Context::default();
+        let d = dossier("libere");
+        let img = photo(&d, "photo.png", 320, 200);
+        let fond = Fond { source: Source::Image { chemin: img }, ..Fond::default() };
+        let mut h = appli(&ctx, super::super::identite::TACHES, Apparence { fond: Some(fond), ..Apparence::default() }, &d);
+        attendre_fond(&ctx, &mut h);
+        let avant = aspect(&h);
+        let faible = Arc::downgrade(h.calques.as_ref().expect("fond prêt"));
+        h.liberer();
+        assert!(faible.upgrade().is_none(), "mémoire rendue");
+        image(&ctx, &mut h);
+        assert_eq!(h.palette().accent, avant.0.accent, "l'accent ne change pas en attendant");
+        attendre_fond(&ctx, &mut h);
+        assert!(h.calques.is_some() && aspect(&h) == avant);
+        // libéré, puis passé en uni : l'accent de l'image ne reste pas
+        h.liberer();
+        h.set_fond(&ctx, Fond { source: Source::Uni, ..Fond::default() });
+        image(&ctx, &mut h);
+        assert_ne!(h.palette().accent, avant.0.accent);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// Clip V5 : un réglage sans effet n'est pas montré.

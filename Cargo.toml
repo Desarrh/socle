@@ -1,6 +1,6 @@
 [package]
 name = "socle"
-version = "0.8.1"
+version = "0.8.2"
 edition = "2024"
 description = "Socle commun des applis egui de Desarrh : thème, icônes, composants, recherche floue, palette Ctrl+K, images, utilitaires"
 license = "GPL-3.0-or-later"
@@ -10,7 +10,7 @@ publish = false
 [features]
 default = ["theme"]
 # --- interface (egui) ---
-theme = ["dep:egui"]
+theme = ["dep:egui", "dep:windows-sys", "windows-sys/Win32_System_Memory"]
 icons = ["dep:egui"]
 keys = ["dep:egui"]                                  # raccourcis compatibles AZERTY (Ctrl+chiffre)
 ui = ["theme", "icons", "keys", "fuzzy"]                    # composants + palette Ctrl+K + champ d'autocomplétion
@@ -49,7 +49,7 @@ windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Foundati
 windows = { version = "0.62", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_Graphics_Imaging"] }
 
 [dev-dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.61.2", features = ["Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_StationsAndDesktops"] }
 egui = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
 egui-winit = { version = "0.37.0", default-features = false, features = ["clipboard", "links"] }

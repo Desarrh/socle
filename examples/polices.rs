@@ -29,18 +29,20 @@ fn main() {
     };
     let ctx = egui::Context::default();
     let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 800.0))), ..Default::default() };
-    let _ = ctx.run_ui(input(), |_| {});
+    // les textures ne sont pas dessinées ici ; egui exige qu'elles soient reprises
+    ctx.run_ui(input(), |_| {}).textures_delta.clear();
     let avant = prive();
     if let Some(o) = opt {
         install_fonts_with(&ctx, o);
         for _ in 0..3 {
-            let _ = ctx.run_ui(input(), |ui| {
+            let mut o = ctx.run_ui(input(), |ui| {
                 for t in ["Explorateur — Téléchargements", "Ça marche : 12,5 Mo · 3 s", "ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 ←↑→↓ ⋯ ●"] {
                     ui.label(t);
                     ui.label(egui::RichText::new(t).family(socle::theme::bold()).size(15.0));
                     ui.monospace(t);
                 }
             });
+            o.textures_delta.clear();
         }
     }
     let apres = prive();

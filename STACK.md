@@ -96,6 +96,8 @@ Les polices intégrées d'egui (`default_fonts`) coûteraient ~630 Ko : le socle
 
 ### RAM des polices
 
+Depuis la v0.8.2, les polices de `C:\Windows\Fonts` sont projetées en mémoire : leurs pages sont partagées avec Windows et le défaut coûte +0,6 Mo de mémoire privée au lieu de +4,1 Mo (tout : +0,1 Mo au lieu de +17,3 Mo). Avant, copiées dans chaque appli :
+
 `theme::FontOptions`, mesurée par `examples/polices.rs` : mémoire privée après installation et rendu d'une page de texte.
 
 | Polices | RAM | Par défaut |
