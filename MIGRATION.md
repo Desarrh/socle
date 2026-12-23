@@ -577,3 +577,11 @@ Compatible : aucun appel ne change de forme. `tag = "v0.8.0"`, puis `cargo updat
 
 - **Automatique** : Segoe UI, Consolas, les symboles, le gras et les emoji sont projetés depuis `C:\Windows\Fonts` au lieu d'être copiés (mesuré : 4,1 → 0,6 Mo par appli avec les polices par défaut, 17,3 → 0,1 Mo avec toutes). Une appli qui le faisait elle-même (Tasks) peut retirer son code.
 - **À appeler** quand la fenêtre se cache pour longtemps : `hab.liberer()` rend la mémoire du fond (7 à 30 Mo). Rien à appeler au retour : il revient du cache en 15 à 60 ms, et l'accent ne change pas en attendant.
+
+## 36. Branche `visuel` : champs, cases et onglet choisi (à valider sur images)
+
+Pour l'essayer : `socle = { git = "https://github.com/Desarrh/socle", branch = "visuel", … }`, puis `cargo update -p socle`. Base : v0.8.2.
+
+- **Automatique** : champs de saisie, cases, boutons ronds et rails des curseurs se détachent du panneau par leur fond, sans contour (sur image, les champs gardent leur fond) ; l'onglet choisi (`ui::segmented`) suit l'accent.
+- **Composants dessinés par l'appli** : `p.champ()` pour un champ, `p.case()` pour une case ou un choix non coché, au lieu de `p.code` et `p.soft`. Les deux tiennent aussi sur le verre.
+- `theme::blend` ne noircit plus deux couleurs translucides : sur image, les fondus au survol ne passent plus par une teinte sombre.

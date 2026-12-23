@@ -277,13 +277,13 @@ fn haut_modale(hauteur: f32, top: f32) -> f32 {
 // Champ de recherche
 // ---------------------------------------------------------------------------------------------
 
-/// Champ de recherche : loupe à gauche, × pour vider à droite, fond `code`, bord `border`
-/// (accent quand il a le focus). Renvoie la réponse du `TextEdit`.
+/// Champ de recherche : loupe à gauche, × pour vider à droite, fond `champ()`, bord
+/// `accent` quand il a le focus. Renvoie la réponse du `TextEdit`.
 pub fn search_field(ui: &mut Ui, p: &Colors, id: egui::Id, text: &mut String, hint: &str, width: f32) -> Response {
     let h = 32.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
     let focused = ui.memory(|m| m.has_focus(id));
-    ui.painter().rect(rect, CornerRadius::same(8), p.code, Stroke::new(1.0, if focused { p.accent } else { p.border }), StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(8), p.champ(), if focused { Stroke::new(1.0, p.accent) } else { Stroke::NONE }, StrokeKind::Inside);
     icons::paint(ui.painter(), Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(16.0, 16.0)), Icon::Search, p.muted);
     let clear_w = if text.is_empty() { 0.0 } else { 26.0 };
     let er = Rect::from_min_max(pos2(rect.left() + 30.0, rect.top()), pos2(rect.right() - 6.0 - clear_w, rect.bottom()));

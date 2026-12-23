@@ -97,7 +97,8 @@ pub fn system_dark(ctx: &egui::Context) -> bool {
 pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    Color32::from_rgba_unmultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
+    // les composantes de Color32 portent déjà la transparence
+    Color32::from_rgba_premultiplied(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()), l(a.a(), b.a()))
 }
 
 /// Les 19 rôles de couleur (+ `dark`). Table complète : `explorateur/STACK.md` §4.
@@ -242,6 +243,7 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     v.window_fill = p.surface;
     v.faint_bg_color = p.side;
     v.extreme_bg_color = p.code;
+    v.text_edit_bg_color = Some(p.champ());
     v.code_bg_color = p.code;
     v.hyperlink_color = p.accent;
     v.override_text_color = Some(p.text);
@@ -254,15 +256,15 @@ pub fn apply(ctx: &egui::Context, p: &Palette) {
     w.noninteractive.weak_bg_fill = p.surface;
     w.noninteractive.bg_stroke = Stroke::new(1.0, p.border);
     w.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
-    w.inactive.bg_fill = p.soft;
+    w.inactive.bg_fill = p.case();
     w.inactive.weak_bg_fill = p.soft;
     w.inactive.bg_stroke = Stroke::NONE;
     w.inactive.fg_stroke = Stroke::new(1.0, p.text);
-    w.hovered.bg_fill = p.hover_bg;
+    w.hovered.bg_fill = blend(p.border, p.muted, 0.38);
     w.hovered.weak_bg_fill = p.hover_bg;
     w.hovered.bg_stroke = Stroke::new(1.0, p.border);
     w.hovered.fg_stroke = Stroke::new(1.0, p.text);
-    w.active.bg_fill = p.sel_bg;
+    w.active.bg_fill = blend(p.border, p.muted, 0.5);
     w.active.weak_bg_fill = p.sel_bg;
     w.active.bg_stroke = Stroke::new(1.0, p.accent);
     w.active.fg_stroke = Stroke::new(1.0, p.text);
@@ -426,10 +428,73 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod tests_visuel {
+    use super::couleur::contraste;
+    use super::*;
+
+    /// Control S1 et S2, Viewer V5 : un champ et une case se distinguent du panneau, et le texte
+    /// (même secondaire) reste lisible dans le champ.
+    #[test]
+    fn champs_et_cases_visibles() {
+        let perso = [(0x101010, 0x1C1C20), (0xFFFFFF, 0xF2F2F2), (0x2A2018, 0x3A2E24), (0xFFD7E5, 0xFFEAF2)];
+        let toutes = [palette(false), palette(true)].into_iter().chain(perso.map(|(a, b)| palette_perso(hex(a), hex(b)).0));
+        for p in toutes {
+            let (ch, ca) = (contraste(p.champ(), p.surface), contraste(p.case(), p.surface));
+            assert!(ch >= 1.2 && ca >= 1.6, "champ {ch:.2}, case {ca:.2} : {:?}", p.surface);
+            assert!(contraste(p.text, p.champ()) >= 7.0 && contraste(p.muted, p.champ()) >= 3.6, "{:?}", p.surface);
+            // la coche se lit dans sa case
+            assert!(contraste(p.text, p.case()) >= 4.5, "{:?}", p.surface);
+        }
+    }
+
+    /// Sur image : un mélange de deux voiles reste entre les deux, et la case se voit sur le verre.
+    #[test]
+    fn melange_de_couleurs_translucides() {
+        let (a, b) = (Color32::WHITE.gamma_multiply(0.14), hex(0x9FB0C8));
+        assert_eq!((blend(a, b, 0.0), blend(a, b, 1.0)), (a, b));
+        let m = blend(a, b, 0.25);
+        assert!(m.r() > a.r() && m.r() < b.r() && m.a() > a.a() && m.a() < 255, "{m:?}");
+    }
+
+    /// Launcher S2 : l'onglet choisi suit l'accent, et son texte reste lisible.
+    #[test]
+    fn onglet_choisi_suit_l_accent() {
+        for dark in [false, true] {
+            let mut p = palette(dark);
+            let bleu = p.seg_on();
+            for a in [0xFF6B9A, 0x3EE6A8, 0xFFB020, 0xC97CF0, 0xF5C84C] {
+                p.accent = couleur::accent_lisible(hex(a), p.surface);
+                assert_ne!(p.seg_on(), bleu);
+                assert!(contraste(p.text, p.seg_on()) >= 4.5 && contraste(p.seg_on(), p.soft) >= 1.15, "{a:06X}");
+            }
+        }
+    }
+}
+
 impl Palette {
-    /// Couleur du bouton actif d'un contrôle segmenté (en dur dans l'explorateur en sombre).
+    /// Couleur du bouton actif d'un contrôle segmenté : suit l'accent (`popup` est la surface
+    /// opaque, même sur image).
     pub fn seg_on(&self) -> Color32 {
-        if self.dark { hex(0x2B4470) } else { self.surface }
+        blend(self.popup, self.accent, if self.dark { 0.26 } else { 0.35 })
+    }
+    /// Fond d'un champ de saisie : se détache du panneau sans contour. La couleur des bordures,
+    /// adoucie si elle est trop marquée pour le texte d'aide (`muted`) ; sur image, `code`, plus
+    /// opaque que le verre.
+    pub fn champ(&self) -> Color32 {
+        if self.border.a() < 255 {
+            return self.code;
+        }
+        let (mut c, mut t) = (self.border, 1.0);
+        while t > 0.3 && couleur::contraste(c, self.popup) > 1.36 {
+            t -= 0.1;
+            c = blend(self.popup, self.border, t);
+        }
+        c
+    }
+    /// Fond d'une case, d'un bouton rond, d'un rail de curseur : plus soutenu, car plus petit.
+    pub fn case(&self) -> Color32 {
+        blend(self.border, self.muted, 0.25)
     }
     /// Valeur `0x00RRGGBB` du fond, pour vider le tampon softbuffer avant le rendu.
     pub fn clear_u32(&self) -> u32 {
